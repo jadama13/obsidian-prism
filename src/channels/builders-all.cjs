@@ -1,42 +1,18 @@
-// 全量按需通道构造器统一装配工厂（供 cdp.js 门面一次加载全部 26 通道 builder 并保持实例隔离）
+// 4 通道按需构建器统一装配工厂（Ch10 桌宠 · Ch10.5 羁绊图鉴 · Ch14 思考滑条 · Ch16 对话右键菜单）
 'use strict';
 
-const { createCoreChannelBuilders } = require('./builders-core.cjs');
-const { createI18nChannelBuilders } = require('./builders-i18n.cjs');
-const { createStudioChannelBuilders } = require('./builders-studio.cjs');
-const { createAddonChannelBuilders } = require('./builders-addons.cjs');
-const { createRuntimeChannelBuilders } = require('./builders-runtime.cjs');
-const { createPrismDockChannelBuilders } = require('./builders-prism-dock.cjs');
-const { createCh18Ch19ChannelBuilders } = require('./builders-ch18-ch19.cjs');
-const { createCh23Ch24Builders } = require('./builders-ch23-ch24.cjs');
-const { createComposerDraftsBuilders } = require('./builders-ch25.cjs');
-const { createCh26Builders } = require('./builders-ch26.cjs');
+const { createMascotChannelBuilder } = require('./builders-mascot.cjs');
 const { createMascotBondBuilder } = require('./builders-mascot-bond.cjs');
+const { createRuntimeChannelBuilders } = require('./builders-runtime.cjs');
 
-function createAllChannelBuilders({
-  rootDir,
-  pluginVersion,
-  readConfig,
-  readProjectPartitionsData,
-  detectSystemUiLocale,
-  bundleCache,
-}) {
+function createAllChannelBuilders({ rootDir, readConfig, bundleCache }) {
   const baseDeps = { rootDir, readConfig, bundleCache };
-  const localeDeps = { ...baseDeps, detectSystemUiLocale };
-  const groups = [
-    createCoreChannelBuilders({ ...localeDeps, pluginVersion }),
-    createI18nChannelBuilders(localeDeps),
-    createStudioChannelBuilders(localeDeps),
-    createAddonChannelBuilders({ ...baseDeps, readProjectPartitionsData }),
-    createRuntimeChannelBuilders(baseDeps),
-    createPrismDockChannelBuilders(localeDeps),
-    createCh18Ch19ChannelBuilders(baseDeps),
-    createCh23Ch24Builders(baseDeps),
-    createComposerDraftsBuilders(baseDeps),
-    createCh26Builders(baseDeps),
+  return Object.assign(
+    {},
+    createMascotChannelBuilder(baseDeps),
     createMascotBondBuilder(baseDeps),
-  ];
-  return Object.assign({}, ...groups);
+    createRuntimeChannelBuilders(baseDeps)
+  );
 }
 
 module.exports = {

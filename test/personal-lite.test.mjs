@@ -1,0 +1,568 @@
+// Personal-lite domain suite: zero UI material gate, top-right mini settings UI,
+// agy-powertools coexistence, 4-channel VM smoke, and macOS portable ZIP E2E sandbox test.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { buildPortableZip } from '../scripts/build-portable-zip.mjs';
+import { RelaunchGuard } from '../src/daemon/relaunch-guard.mjs';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(import.meta.dirname, '..');
+const cdp = require(path.join(ROOT, 'cdp.js'));
+const miniSettingsMod = require(path.join(ROOT, 'src', 'runtime', 'mini-settings.js'));
+const ctxMenuMod = require(path.join(ROOT, 'context-menu-btw.js'));
+const uiRuntimeFactory = require(path.join(ROOT, 'ui-runtime.js'));
+const installPluginMod = require(path.join(ROOT, 'tools', 'install-plugin.cjs'));
+const installManifest = require(path.join(ROOT, 'src', 'platform', 'install-manifest.cjs'));
+
+function makeMiniDom() {
+  const docL = new Map();
+  const winL = new Map();
+
+  function addL(map, type, fn, cap = false) {
+    const k = `${type}:${cap ? 1 : 0}`;
+    if (!map.has(k)) map.set(k, []);
+    const arr = map.get(k);
+    if (!arr.includes(fn)) arr.push(fn);
+  }
+  function delL(map, type, fn, cap = false) {
+    const k = `${type}:${cap ? 1 : 0}`;
+    const arr = map.get(k);
+    if (!arr) return;
+    const i = arr.indexOf(fn);
+    if (i >= 0) arr.splice(i, 1);
+  }
+  function fireL(map, type, ev) {
+    for (const cap of [1, 0]) {
+      for (const fn of [...(map.get(`${type}:${cap}`) || [])]) fn(ev);
+    }
+  }
+
+  function matchSingle(el, rawSel) {
+    if (!el || el.nodeType !== 1) return false;
+    const sel = rawSel.trim();
+    if (!sel) return false;
+    if (sel.includes(' ')) {
+      const parts = sel.split(/\s+/).filter(Boolean);
+      if (!matchSingle(el, parts[parts.length - 1])) return false;
+      let cur = el.parentElement;
+      for (let i = parts.length - 2; i >= 0; i--) {
+        while (cur && !matchSingle(cur, parts[i])) cur = cur.parentElement;
+        if (!cur) return false;
+        cur = cur.parentElement;
+      }
+      return true;
+    }
+    let rem = sel;
+    const tagM = rem.match(/^[a-zA-Z0-9-]+/);
+    if (tagM) {
+      if (el.tagName.toLowerCase() !== tagM[0].toLowerCase()) return false;
+      rem = rem.slice(tagM[0].length);
+    }
+    const idM = rem.match(/#([a-zA-Z0-9_-]+)/);
+    if (idM) {
+      if (el.id !== idM[1]) return false;
+      rem = rem.replace(idM[0], '');
+    }
+    for (const cm of rem.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+      if (!el.classList.contains(cm[1])) return false;
+    }
+    rem = rem.replace(/\.[a-zA-Z0-9_-]+/g, '');
+    for (const am of rem.matchAll(/\[([a-zA-Z0-9_-]+)(?:(\^?=)"([^"]*)")?\]/g)) {
+      if (!el.hasAttribute(am[1])) return false;
+      if (am[2] === '=' && el.getAttribute(am[1]) !== am[3]) return false;
+      if (am[2] === '^=' && !String(el.getAttribute(am[1]) || '').startsWith(am[3])) return false;
+    }
+    return true;
+  }
+
+  function matchAny(el, selList) {
+    return String(selList || '')
+      .split(',')
+      .some((p) => p.trim() && matchSingle(el, p.trim()));
+  }
+
+  function mkEl(tag, init = {}) {
+    const attrs = new Map();
+    const classes = new Set();
+    const elL = new Map();
+    const children = [];
+    let _text = init.text || '';
+    const styleProps = new Map();
+    const el = {
+      nodeType: 1,
+      tagName: String(tag || 'div').toUpperCase(),
+      parentElement: null,
+      parentNode: null,
+      children,
+      childNodes: children,
+      isConnected: false,
+      hidden: false,
+      _rect: init.rect || { left: 0, top: 0, width: 320, height: 48, right: 320, bottom: 48 },
+      style: {
+        setProperty(k, v) { styleProps.set(k, String(v)); this[k] = String(v); },
+        getPropertyValue(k) { return styleProps.get(k) || ''; },
+        removeProperty(k) { styleProps.delete(k); delete this[k]; },
+      },
+      classList: {
+        add(...cs) { cs.filter(Boolean).forEach((c) => classes.add(c)); attrs.set('class', [...classes].join(' ')); },
+        remove(...cs) { cs.forEach((c) => classes.delete(c)); attrs.set('class', [...classes].join(' ')); },
+        contains(c) { return classes.has(c); },
+      },
+      get id() { return attrs.get('id') || ''; },
+      set id(v) { if (v) attrs.set('id', String(v)); else attrs.delete('id'); },
+      get className() { return [...classes].join(' '); },
+      set className(v) {
+        classes.clear();
+        String(v || '').split(/\s+/).filter(Boolean).forEach((c) => classes.add(c));
+        if (classes.size) attrs.set('class', [...classes].join(' '));
+        else attrs.delete('class');
+      },
+      get textContent() { return children.length && !_text ? children.map((c) => c.textContent).join('') : _text; },
+      set textContent(v) { children.length = 0; _text = String(v ?? ''); },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === 'class') this.className = String(v);
+      },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      appendChild(ch) {
+        if (ch.parentElement) ch.parentElement.removeChild(ch);
+        ch.parentElement = el;
+        ch.parentNode = el;
+        children.push(ch);
+        const mark = (n, val) => { n.isConnected = val; for (const c of n.children || []) mark(c, val); };
+        if (el.isConnected) mark(ch, true);
+        return ch;
+      },
+      insertBefore(ch, ref) {
+        if (!ref) return el.appendChild(ch);
+        const idx = children.indexOf(ref);
+        if (idx < 0) return el.appendChild(ch);
+        if (ch.parentElement) ch.parentElement.removeChild(ch);
+        ch.parentElement = el;
+        ch.parentNode = el;
+        children.splice(idx, 0, ch);
+        const mark = (n, val) => { n.isConnected = val; for (const c of n.children || []) mark(c, val); };
+        if (el.isConnected) mark(ch, true);
+        return ch;
+      },
+      removeChild(ch) {
+        const i = children.indexOf(ch);
+        if (i >= 0) children.splice(i, 1);
+        ch.parentElement = null;
+        ch.parentNode = null;
+        const mark = (n) => { n.isConnected = false; for (const c of n.children || []) mark(c); };
+        mark(ch);
+        return ch;
+      },
+      remove() {
+        if (el.parentElement) el.parentElement.removeChild(el);
+        else el.isConnected = false;
+      },
+      contains(t) {
+        let cur = t;
+        while (cur) { if (cur === el) return true; cur = cur.parentElement; }
+        return false;
+      },
+      closest(sel) {
+        let cur = el;
+        while (cur) { if (matchAny(cur, sel)) return cur; cur = cur.parentElement; }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children || []) {
+            if (matchAny(c, sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(el);
+        return out;
+      },
+      querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+      addEventListener(type, fn) {
+        if (!elL.has(type)) elL.set(type, []);
+        elL.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const arr = elL.get(type);
+        if (!arr) return;
+        const i = arr.indexOf(fn);
+        if (i >= 0) arr.splice(i, 1);
+      },
+      click() {
+        const ev = { type: 'click', target: el, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+        for (const fn of [...(elL.get('click') || [])]) fn(ev);
+        if (!ev.stopped) fireL(docL, 'click', ev);
+      },
+      getBoundingClientRect() { return { ...el._rect }; },
+      getContext() { return null; },
+    };
+    if (init.id) el.id = init.id;
+    if (init.className) el.className = init.className;
+    if (init.attrs) for (const [k, v] of Object.entries(init.attrs)) el.setAttribute(k, v);
+    return el;
+  }
+
+  const html = mkEl('html');
+  html.isConnected = true;
+  const head = mkEl('head');
+  const body = mkEl('body');
+  html.appendChild(head);
+  html.appendChild(body);
+
+  const doc = {
+    documentElement: html,
+    head,
+    body,
+    hidden: false,
+    readyState: 'complete',
+    title: 'Antigravity',
+    hasFocus: () => true,
+    createElement: (t) => mkEl(t),
+    createElementNS: (_ns, t) => mkEl(t),
+    createTextNode: (t) => ({ nodeType: 3, textContent: String(t ?? ''), parentElement: null, parentNode: null, remove() {} }),
+    querySelector: (s) => html.querySelector(s),
+    querySelectorAll: (s) => html.querySelectorAll(s),
+    getElementById: (id) => html.querySelector(`#${id}`),
+    addEventListener: (t, fn, opts) => addL(docL, t, fn, Boolean(typeof opts === 'boolean' ? opts : opts?.capture)),
+    removeEventListener: (t, fn, opts) => delL(docL, t, fn, Boolean(typeof opts === 'boolean' ? opts : opts?.capture)),
+    dispatch: (t, ev) => fireL(docL, t, ev),
+    _docListeners: docL,
+  };
+
+  const win = {
+    document: doc,
+    location: { href: 'vscode-file://vscode-app/index.html', pathname: '/' },
+    navigator: { language: 'zh-CN' },
+    innerWidth: 1280,
+    innerHeight: 800,
+    devicePixelRatio: 2,
+    performance: { now: () => 1000 },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    getComputedStyle: () => ({ backgroundColor: 'rgb(18, 18, 22)', position: 'static', getPropertyValue: () => '' }),
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    addEventListener: (t, fn, opts) => addL(winL, t, fn, Boolean(typeof opts === 'boolean' ? opts : opts?.capture)),
+    removeEventListener: (t, fn, opts) => delL(winL, t, fn, Boolean(typeof opts === 'boolean' ? opts : opts?.capture)),
+    dispatch: (t, ev) => fireL(winL, t, ev),
+    _winListeners: winL,
+  };
+  win.window = win;
+  win.globalThis = win;
+  doc.defaultView = win;
+
+  return { doc, win, html, head, body, mkEl };
+}
+
+test('1. Zero "界面材质" hard gate: style.css, schema.cjs, and Ch14 effortSlider have 0 surface/material/crystal overrides', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+  // Zero frosted glass / backdrop-filter / blur
+  assert.equal(/backdrop-filter/i.test(css), false, 'style.css must have 0 backdrop-filter rules');
+  assert.equal(/\bblur\s*\(/i.test(css), false, 'style.css must have 0 blur() rules');
+  // Zero host material / surface / bubble / sidebar / font overrides
+  for (const forbiddenSel of [
+    '.surface-composer-card',
+    '[data-testid="user-message-bubble"]',
+    '[data-testid="sidebar-split"]',
+    '[data-testid="conversation-row-sidebar"]',
+    '.agy-overlay',
+    'data-ag-cs-palette',
+    'data-ag-cs-light-preset',
+    'data-ag-cs-corner',
+    'data-ag-cs-composer',
+    '--background:',
+    '--sidebar:',
+  ]) {
+    assert.equal(css.includes(forbiddenSel), false, `style.css must NOT override host material selector/var: ${forbiddenSel}`);
+  }
+
+  // Zero material/theme/font config keys in CONFIG_SCHEMA
+  const keys = Object.keys(cdp.CONFIG_SCHEMA);
+  for (const forbiddenKey of [
+    'palette', 'lightPreset', 'cornerStyle', 'userBubbleStyle', 'composerRestyle',
+    'sidebarRestyle', 'visualAccents', 'wallpaperEnabled', 'customCss', 'fontPreset',
+    'sidebarStudio', 'omniModule', 'telemetryModule', 'periodicModelPicker',
+  ]) {
+    assert.equal(keys.includes(forbiddenKey), false, `CONFIG_SCHEMA must NOT contain removed material/feature key: ${forbiddenKey}`);
+  }
+
+  // Pure starfield effort slider (Ch14): zero Orchestrator crystal bar or model glyph override
+  const ch14 = cdp.findChannel('effortSlider');
+  assert.ok(ch14, 'effortSlider channel must exist');
+  const ch14Expr = ch14.build({ ...cdp.DEFAULT_CONFIG, effortSliderModule: 'on' }, { noDiskCache: true });
+  assert.ok(ch14Expr.length > 0, 'effortSlider channel must compile when enabled');
+  assert.equal(/mountCrystalPrismBar|OrchCrystal|modelGlyphCrystal/i.test(ch14Expr), false, 'Ch14 must exclude cut-crystal bar & model icon override');
+});
+
+test('2. Top-right titlebar mini settings icon & popover: flex beside Powertools, fallback float, Option+Shift+M, onPatch, codex launch & clean destroy', () => {
+  const env = makeMiniDom();
+  // Simulate Antigravity titlebar right-side action container with Powertools quick button
+  const titlebarRow = env.mkEl('div', { className: 'titlebar-right' });
+  const ptQuick = env.mkEl('div', { attrs: { 'data-agy-powertools-root': 'titlebar-quick' } });
+  const moreBtn = env.mkEl('button', { attrs: { 'data-testid': 'titlebar-more-actions' } });
+  titlebarRow.appendChild(ptQuick);
+  titlebarRow.appendChild(moreBtn);
+  env.body.appendChild(titlebarRow);
+
+  let cfg = { ...cdp.DEFAULT_CONFIG };
+  const patches = [];
+  let codexOpened = 0;
+  env.win.__agPrismMascotCodexUi = { openCodex() { codexOpened += 1; } };
+  env.win.__agPrismMascotBond = {
+    readSnapshot() {
+      return {
+        pets: { clawd: { xp: 120 }, cat: { xp: 20 } },
+        codex: { pet: { n: 3 }, toss: { n: 1 }, stack: { n: 2 } },
+      };
+    },
+  };
+
+  const ctl = miniSettingsMod.createMiniSettingsController({
+    doc: env.doc,
+    win: env.win,
+    version: '1.0.0',
+    getConfig: () => ({ ...cfg }),
+    getLang: () => cfg.language,
+    onPatch: (p) => {
+      patches.push(p);
+      cfg = { ...cfg, ...p };
+    },
+  });
+
+  ctl.sync();
+  const slot = titlebarRow.querySelector('.ag-pm-trigger-slot');
+  assert.ok(slot, 'Mini settings trigger slot must mount inside titlebar row');
+  assert.equal(titlebarRow.children[0], slot, 'Trigger slot must insert cleanly before Powertools titlebar-quick without overlap');
+  assert.equal(slot.getAttribute('translate'), 'no', 'Trigger slot must carry translate="no" for Powertools i18n immunity');
+  assert.equal(slot.hasAttribute('data-pm-floating'), false, 'Docked trigger must not use floating fixed mode');
+
+  // Click trigger -> opens popover
+  const trig = slot.querySelector('.ag-pm-trigger');
+  assert.ok(trig);
+  trig.click();
+  assert.equal(ctl.isOpen(), true);
+  const pop = env.body.querySelector('.ag-pm-pop');
+  assert.ok(pop, 'Popover must mount on click');
+  assert.equal(pop.getAttribute('translate'), 'no', 'Popover must carry translate="no"');
+
+  // Codex button launches __agPrismMascotCodexUi.openCodex() and shows Lv.3 3/18 badge
+  const codexBtn = pop.querySelector('.ag-pm-codex-btn');
+  assert.ok(codexBtn && codexBtn.textContent.includes('Lv.3') && codexBtn.textContent.includes('3/18'));
+  codexBtn.click();
+  assert.equal(codexOpened, 1);
+
+  // Reopen via Option+Shift+M keyboard shortcut
+  assert.equal(ctl.isOpen(), false, 'Opening codex closes mini popover cleanly');
+  env.win.dispatch('keydown', { altKey: true, shiftKey: true, code: 'KeyM', key: 'M', preventDefault() {}, stopPropagation() {} });
+  assert.equal(ctl.isOpen(), true, 'Option+Shift+M must toggle popover open');
+
+  // Toggle a switch -> emits onPatch
+  const switches = env.body.querySelectorAll('.ag-pm-switch');
+  assert.ok(switches.length >= 4, 'Popover must render feature toggle switches');
+  switches[0].click();
+  assert.ok(patches.length >= 1, 'Clicking a toggle switch must call onPatch');
+
+  // Escape closes popover
+  env.win.dispatch('keydown', { key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.equal(ctl.isOpen(), false);
+
+  // Fallback floating mode when titlebar anchor is removed
+  titlebarRow.remove();
+  ctl.sync();
+  const floatSlot = env.body.querySelector('.ag-pm-trigger-slot');
+  assert.ok(floatSlot && floatSlot.getAttribute('data-pm-floating') === '1', 'Must fall back to top-right floating slot when titlebar anchor is absent');
+
+  ctl.destroy();
+  assert.equal(env.body.querySelector('.ag-pm-trigger-slot'), null);
+  assert.equal(env.body.querySelector('.ag-pm-pop'), null);
+});
+
+test('3. agy-powertools coexistence: passive CDP relaunch guard, context menu deference, and mascot Git-bar roof lift', () => {
+  // 3a) RelaunchGuard detects agy-powertools and enters passive CDP mode
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-pt-home-'));
+  try {
+    const ptDir = path.join(fakeHome, '.gemini', 'config', 'plugins', 'agy-powertools');
+    fs.mkdirSync(ptDir, { recursive: true });
+    const guard = new RelaunchGuard({
+      rootDir: path.join(fakeHome, '.gemini', 'config', 'plugins', 'agy-powertools-mods-prism-motion'),
+      powertoolsCheck: () => cdp.isPowertoolsInstalled(fakeHome),
+      getCdp: () => ({
+        ensureAntigravityShortcutsCdpFlag: () => { throw new Error('must not patch shortcuts when Powertools present'); },
+      }),
+      log: () => {},
+    });
+    assert.equal(guard.isPowertoolsDeferActive(), true, 'RelaunchGuard must defer when agy-powertools exists');
+    assert.equal(guard.isRelaunchGuardAllowed(), false, 'RelaunchGuard must disable relaunch & shortcut patching when Powertools is present');
+    assert.equal(guard.maybeSyncShortcuts(true), null, 'maybeSyncShortcuts must return null without touching shortcuts');
+  } finally {
+    fs.rmSync(fakeHome, { recursive: true, force: true });
+  }
+
+  // 3b) context-menu-btw yields cleanly on Powertools regions and defaultPrevented events
+  const env = makeMiniDom();
+  const conv = env.mkEl('div', { attrs: { 'data-testid': 'conversation-view' } });
+  const prose = env.mkEl('p', { text: 'Normal assistant text' });
+  const fileLink = env.mkEl('span', { attrs: { 'data-uri': 'file:///Users/me/app.ts' }, text: 'app.ts' });
+  const ptWidget = env.mkEl('div', { attrs: { 'data-agy-powertools-root': 'git-bar' } });
+  const ptRunItem = env.mkEl('div', { className: 'pt-run-item' });
+  conv.appendChild(prose);
+  conv.appendChild(fileLink);
+  conv.appendChild(ptWidget);
+  conv.appendChild(ptRunItem);
+  env.body.appendChild(conv);
+
+  const ctx = ctxMenuMod.createContextMenuController({ doc: env.doc, win: env.win, stepDelayMs: 0 });
+  const makeEv = (target, alreadyPrevented = false) => {
+    const ev = {
+      type: 'contextmenu',
+      target,
+      clientX: 200,
+      clientY: 200,
+      defaultPrevented: alreadyPrevented,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.stopped = true; },
+    };
+    env.doc.dispatch('contextmenu', ev);
+    return ev;
+  };
+
+  assert.equal(makeEv(fileLink).defaultPrevented, false, 'Must yield to Powertools on [data-uri^="file://"]');
+  assert.equal(makeEv(ptWidget).defaultPrevented, false, 'Must yield on [data-agy-powertools-root]');
+  assert.equal(makeEv(ptRunItem).defaultPrevented, false, 'Must yield on .pt-run-item');
+  assert.equal(makeEv(prose, true).defaultPrevented, true);
+  assert.equal(ctx.isOpen(), false, 'Must never open when capture-phase listener already called preventDefault()');
+  assert.equal(makeEv(prose, false).defaultPrevented, true, 'Normal prose right-click opens /btw menu');
+  assert.equal(ctx.isOpen(), true);
+  ctx.destroy();
+
+  // 3c) ui-runtime lifts mascot stage cleanly above Powertools top bar above composer
+  const rtEnv = makeMiniDom();
+  const box = rtEnv.mkEl('div', { attrs: { 'data-testid': 'agent-input-box' }, rect: { left: 40, top: 480, width: 600, height: 140, right: 640, bottom: 620 } });
+  const ptBar = rtEnv.mkEl('div', { attrs: { 'data-agy-powertools-root': 'composer-git-bar' }, rect: { left: 40, top: 488, width: 600, height: 28, right: 640, bottom: 516 } });
+  const card = rtEnv.mkEl('div', { className: 'surface-composer-card', rect: { left: 40, top: 520, width: 600, height: 96, right: 640, bottom: 616 } });
+  box.appendChild(ptBar);
+  box.appendChild(card);
+  rtEnv.body.appendChild(box);
+  rtEnv.win.__agDualMascotRig = {
+    mountDualMascotStage() { return { setState() {}, syncPowerState() {}, notify() {}, dispose() {} }; },
+  };
+  vm.runInNewContext(
+    `(${uiRuntimeFactory.toString()})(${JSON.stringify({ ...cdp.DEFAULT_CONFIG, mascot: 'crab' })}, { version: '1.0.0', codeHash: 'pt-lift' });`,
+    rtEnv.win
+  );
+  const stageEl = card.querySelector('.ag-cs-dual-stage');
+  assert.ok(stageEl, 'Mascot stage must mount on composer card');
+  assert.equal(stageEl.style.getPropertyValue('--ag-mascot-lift-y'), '32px', 'Mascot must lift 32px above Powertools composer top bar');
+  rtEnv.win.__agPrism.destroy();
+});
+
+test('4. Full 4-channel compilation + VM syntax/teardown smoke test', () => {
+  const ch1 = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG }, { noDiskCache: true });
+  assert.doesNotThrow(() => new vm.Script(ch1), 'Ch1 bundle must parse cleanly');
+  const refresh = cdp.buildConfigRefreshExpression({ mascot: 'quad', motionLevel: 'standard' });
+  assert.doesNotThrow(() => new vm.Script(refresh), 'configRefresh must parse cleanly');
+  assert.doesNotThrow(() => new vm.Script(cdp.REMOVE_EXPRESSION), 'REMOVE_EXPRESSION must parse cleanly');
+
+  for (const ch of cdp.CHANNEL_REGISTRY) {
+    const expr = ch.build({ ...cdp.DEFAULT_CONFIG, mascot: 'crab', effortSliderModule: 'on', contextMenu: true }, { noDiskCache: true });
+    assert.ok(expr.length > 0, `Channel ${ch.id} must build non-empty payload when enabled`);
+    assert.doesNotThrow(() => new vm.Script(expr), `Channel ${ch.id} must parse cleanly`);
+    assert.doesNotThrow(() => new vm.Script(ch.teardown), `Channel ${ch.id} teardown must parse cleanly`);
+  }
+});
+
+test('5. macOS portable ZIP build, unzip POSIX 0755 verification, and sandbox install/reinstall/status/uninstall E2E with agy-powertools present', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-macos-e2e-'));
+  try {
+    const zipPath = path.join(tmpDir, 'test-macos.zip');
+    const packRes = buildPortableZip({ rootDir: ROOT, outPath: zipPath });
+    assert.equal(packRes.ok, true);
+    assert.ok(packRes.bytes > 50000, 'Portable ZIP should contain full plugin payload');
+    assert.ok(packRes.entryCount >= 50, 'Portable ZIP should contain scripts + managed runtime files');
+
+    const unzipDir = path.join(tmpDir, 'unpacked');
+    fs.mkdirSync(unzipDir, { recursive: true });
+    execFileSync('unzip', ['-q', zipPath, '-d', unzipDir], { stdio: 'pipe' });
+
+    const rootEntries = fs.readdirSync(unzipDir);
+    assert.equal(rootEntries.length, 1);
+    const extractedRoot = path.join(unzipDir, rootEntries[0]);
+
+    // Verify all 6 macOS double-click .command & .sh scripts exist and have 0755 executable bits
+    for (const scriptName of ['Install.command', 'Uninstall.command', 'Status.command', 'install.sh', 'uninstall.sh', 'status.sh']) {
+      const p = path.join(extractedRoot, scriptName);
+      assert.equal(fs.existsSync(p), true, `Missing ${scriptName} in unpacked ZIP`);
+      const mode = fs.statSync(p).mode & 0o777;
+      assert.equal((mode & 0o111) !== 0, true, `${scriptName} must be POSIX executable (got 0o${mode.toString(8)})`);
+    }
+
+    // Simulate user HOME with agy-powertools already installed
+    const fakeHome = path.join(tmpDir, 'home');
+    const ptDir = path.join(fakeHome, '.gemini', 'config', 'plugins', 'agy-powertools');
+    fs.mkdirSync(ptDir, { recursive: true });
+    fs.writeFileSync(path.join(ptDir, 'marker.txt'), 'POWERTOOLS-UNTOUCHED\n', 'utf8');
+
+    const unpackedPluginSrc = path.join(extractedRoot, 'native-plugin');
+    const targetDir = path.join(fakeHome, '.gemini', 'config', 'plugins', 'agy-powertools-mods-prism-motion');
+
+    // Fresh install
+    const inst1 = installPluginMod.installPlugin({
+      sourceDir: unpackedPluginSrc,
+      homeDir: fakeHome,
+      targetDir,
+      startDaemon: false,
+      installLaunchAgent: false,
+    });
+    assert.equal(inst1.ok, true);
+    assert.equal(inst1.powertoolsDetected, true, 'Installer must detect coexisting agy-powertools');
+    assert.equal(inst1.passiveCdpMode, true, 'Installer must activate passive CDP coexistence mode');
+    assert.equal(fs.existsSync(path.join(targetDir, 'config.json')), true);
+
+    // Customize user config.json, then reinstall -> config.json SHA-256 must stay 100% identical
+    const cfgPath = path.join(targetDir, 'config.json');
+    fs.writeFileSync(cfgPath, JSON.stringify({ mascot: 'quad-minis', motionLevel: 'ultra', contextMenu: true }, null, 2) + '\n', 'utf8');
+    const shaBefore = installManifest.computeFileSha256(cfgPath);
+
+    const inst2 = installPluginMod.installPlugin({
+      sourceDir: unpackedPluginSrc,
+      homeDir: fakeHome,
+      targetDir,
+      startDaemon: false,
+      installLaunchAgent: false,
+    });
+    assert.equal(inst2.ok, true);
+    assert.equal(inst2.configPreserved, true);
+    assert.equal(installManifest.computeFileSha256(cfgPath), shaBefore, 'Reinstall must preserve user config.json byte-for-byte');
+
+    // Status check
+    const st = installPluginMod.getStatus({ homeDir: fakeHome, targetDir });
+    assert.equal(st.installed, true);
+    assert.equal(st.powertoolsDetected, true);
+    assert.equal(st.passiveCdpMode, true);
+
+    // Uninstall -> removes companion plugin cleanly while leaving agy-powertools 100% untouched
+    const uninst = installPluginMod.uninstallPlugin({
+      homeDir: fakeHome,
+      targetDir,
+      removeLaunchAgent: false,
+    });
+    assert.equal(uninst.ok, true);
+    assert.equal(fs.existsSync(targetDir), false, 'Companion plugin directory must be removed on uninstall');
+    assert.equal(fs.readFileSync(path.join(ptDir, 'marker.txt'), 'utf8'), 'POWERTOOLS-UNTOUCHED\n', 'agy-powertools must remain 100% untouched');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

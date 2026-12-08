@@ -413,7 +413,7 @@ test('Law 12: Unique Channel SSOT (0 parallel channel tables; cache/stats/health
   const guardedFiles = [
     ...ALL_FILES.filter((f) => /^src\/daemon\/.+\.mjs$/.test(f)),
     'inject.js',
-    'scripts/build-common.mjs',
+    'scripts/build-portable-zip.mjs',
   ];
   const forbiddenPatterns = [
     { label: 'RUNTIME_CHANNEL_SPECS', re: /\bRUNTIME_CHANNEL_SPECS\b/ },
@@ -432,10 +432,10 @@ test('Law 12: Unique Channel SSOT (0 parallel channel tables; cache/stats/health
   }
   assert.deepEqual(symbolViolations, [], `Parallel channel table regressions:\n${symbolViolations.join('\n')}`);
 
-  // 3) CHANNEL_CACHE_NAMES, channelHitsByName, and PAGE_HEALTH_PROBE_EXPRESSION strictly derive from CHANNEL_REGISTRY
+  // 3) CHANNEL_CACHE_NAMES, channelHitsByName, and daemon channel iteration strictly derive from CHANNEL_REGISTRY
   const cdp = require(path.join(ROOT, 'cdp.js'));
   const cacheValidate = require(path.join(ROOT, 'src', 'compiler', 'cache-validate.cjs'));
-  const { PAGE_HEALTH_PROBE_EXPRESSION } = await import('../../src/daemon/session-heal-channels.mjs');
+  const daemonIndexSrc = fs.readFileSync(path.join(ROOT, 'src', 'daemon', 'index.mjs'), 'utf8');
 
   const registryCacheKeys = cdp.CHANNEL_REGISTRY.map((ch) => ch.cacheKey);
   assert.deepEqual(
@@ -448,20 +448,10 @@ test('Law 12: Unique Channel SSOT (0 parallel channel tables; cache/stats/health
     registryCacheKeys,
     'bundle-cache channelHitsByName keys must stay 100% synced with CHANNEL_REGISTRY'
   );
-  for (const ch of cdp.CHANNEL_REGISTRY) {
-    if (ch.probeKey) {
-      assert.ok(
-        PAGE_HEALTH_PROBE_EXPRESSION.includes(`${ch.probeKey}:`),
-        `PAGE_HEALTH_PROBE_EXPRESSION missing probeKey "${ch.probeKey}" for channel "${ch.id}"`
-      );
-    }
-    if (ch.probeHashKey) {
-      assert.ok(
-        PAGE_HEALTH_PROBE_EXPRESSION.includes(`${ch.probeHashKey}:`),
-        `PAGE_HEALTH_PROBE_EXPRESSION missing probeHashKey "${ch.probeHashKey}" for channel "${ch.id}"`
-      );
-    }
-  }
+  assert.ok(
+    daemonIndexSrc.includes('CHANNEL_REGISTRY'),
+    'src/daemon/index.mjs must iterate cdp.CHANNEL_REGISTRY directly as SSOT'
+  );
 });
 
 test('Law 13: config.example.json 100% aligned with CONFIG_SCHEMA (all non-optional keys, defaults & validators)', () => {

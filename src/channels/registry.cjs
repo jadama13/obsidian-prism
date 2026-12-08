@@ -1,27 +1,20 @@
-// 声明式多通道微内核注册表（全仓 26 通道唯一真相源：CHANNEL_REGISTRY / 磁盘缓存格式 / 探针片段 / 打包清单 / 预算报表）
+// 声明式多通道微内核注册表（4 通道唯一真相源：Ch10 桌宠 / Ch10.5 羁绊图鉴 / Ch14 思考滑条 / Ch16 对话右键菜单）
 'use strict';
 
 const { reconcileConfigAliases } = require('../config/schema.cjs');
 const { buildPageHealthProbeExpression: buildHealthProbe } = require('./channel-health-probe.cjs');
 const {
-  PERIODIC_PICKER_MODULE_FILES,
-  PERIODIC_PICKER_2D_MODULE_FILES,
-  resolvePeriodicPickerMode,
-  shouldEnableSuggester,
-  shouldEnableWorkbenchEnhancer,
   CHANNEL_STATIC_SPECS,
   CHANNEL_CACHE_NAMES,
   CHANNEL_CACHE_FORMAT_MAP,
   RUNTIME_TIER_CHANNEL_IDS,
 } = require('./channel-specs.cjs');
 
-// 从 CHANNEL_REGISTRY 声明式 probeExpr 自动拼装整页健康探针表达式（零手工复制粘贴）
 function buildPageHealthProbeExpression(specs = CHANNEL_STATIC_SPECS) {
   return buildHealthProbe(specs);
 }
 
 function createChannelRegistry({ builders, readConfig, teardownMap = null }) {
-  const alwaysEnabled = () => true;
   const specMap = new Map(CHANNEL_STATIC_SPECS.map((s) => [s.id, s]));
 
   const bindEntry = (id, shouldEnable, build, buildForReport) => {
@@ -44,42 +37,10 @@ function createChannelRegistry({ builders, readConfig, teardownMap = null }) {
   };
 
   const CHANNEL_REGISTRY = Object.freeze([
-    bindEntry(
-      'omni',
-      null,
-      builders.buildOmniClientExpression,
-      (_cfg, opts) => builders.buildOmniClientExpression(null, null, opts)
-    ),
-    bindEntry(
-      'sidebar',
-      null,
-      builders.buildSidebarStudioExpression,
-      (cfg, opts) => builders.buildSidebarStudioExpression(null, null, { ...(opts || {}), config: cfg })
-    ),
-    bindEntry('hostI18n', builders.shouldEnableHostI18n, builders.buildHostI18nExpression, (cfg, opts) => builders.buildHostI18nExpression(cfg, null, opts)),
-    bindEntry('swarmI18n', builders.shouldEnableSwarmI18n, builders.buildSwarmI18nExpression, (cfg, opts) => builders.buildSwarmI18nExpression(cfg, null, opts)),
-    bindEntry('thought', builders.shouldEnableThought, builders.buildThoughtExpression),
-    bindEntry('inlineDiff', builders.shouldEnableInlineDiff, builders.buildInlineDiffInjectExpression),
-    bindEntry('wallpaper', builders.shouldEnableWallpaper, builders.buildWallpaperExpression),
-    bindEntry('periodicPicker', builders.shouldEnablePeriodicPicker, builders.buildPeriodicPickerExpression),
-    bindEntry('settings', alwaysEnabled, builders.buildSettingsChannelExpression),
     bindEntry('mascot', builders.shouldEnableMascot, builders.buildMascotChannelExpression),
     bindEntry('mascotBond', builders.shouldEnableMascotBond, builders.buildMascotBondChannelExpression),
-    bindEntry('suggester', builders.shouldEnableSuggester, builders.buildSuggesterExpression),
-    bindEntry('homeStudio', builders.shouldEnableHomeStudio, builders.buildHomeStudioChannelExpression),
-    bindEntry('telemetry', builders.shouldEnableTelemetry, builders.buildTelemetryChannelExpression),
     bindEntry('effortSlider', builders.shouldEnableEffortSlider, builders.buildEffortSliderChannelExpression),
-    bindEntry('workbenchEnhancer', builders.shouldEnableWorkbenchEnhancer, builders.buildWorkbenchEnhancerChannelExpression),
     bindEntry('contextMenu', builders.shouldEnableContextMenu, builders.buildContextMenuChannelExpression),
-    bindEntry('projectPartitions', builders.shouldEnableProjectPartitions, builders.buildProjectPartitionsExpression),
-    bindEntry('sidePanelVtabs', builders.shouldEnableSidePanelVtabs, builders.buildSidePanelVtabsChannel),
-    bindEntry('customAssets', builders.shouldEnableCustomAssets, builders.buildCustomAssetsChannel),
-    bindEntry('prismDock', alwaysEnabled, builders.buildPrismDockExpression),
-    bindEntry('visualAccents', builders.shouldEnableVisualAccents, builders.buildVisualAccentsExpression),
-    bindEntry('promptEnhancer', builders.shouldEnablePromptEnhancer, builders.buildPromptEnhancerChannel),
-    bindEntry('contextGuard', builders.shouldEnableContextGuard, builders.buildContextGuardChannel),
-    bindEntry('composerDrafts', builders.shouldEnableComposerDrafts, builders.buildComposerDraftsChannel),
-    bindEntry('hostPerf', builders.shouldEnableHostPerf, builders.buildHostPerfChannel),
   ]);
 
   const registryById = new Map(CHANNEL_REGISTRY.map((ch) => [ch.id, ch]));
@@ -149,11 +110,6 @@ function createChannelRegistry({ builders, readConfig, teardownMap = null }) {
 }
 
 module.exports = {
-  PERIODIC_PICKER_MODULE_FILES,
-  PERIODIC_PICKER_2D_MODULE_FILES,
-  resolvePeriodicPickerMode,
-  shouldEnableSuggester,
-  shouldEnableWorkbenchEnhancer,
   CHANNEL_STATIC_SPECS,
   CHANNEL_CACHE_NAMES,
   CHANNEL_CACHE_FORMAT_MAP,

@@ -6,8 +6,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { collectNativePluginEntries } from '../scripts/build-common.mjs';
-import { collectLinuxPortableEntries } from '../scripts/build-linux.mjs';
+import { collectPluginFiles } from '../scripts/build-portable-zip.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -708,13 +707,10 @@ test('6) End-to-end ui-runtime + Ch10 mascot wiring, complete dispose/teardown &
   assert.ok(ch10Expr.includes('__agPrismMascotWinterDecor'), 'Ch10 compiled expression must include mascot-winter-decor.js');
   assert.ok(Buffer.byteLength(ch10Expr, 'utf8') <= 147456, 'Ch10 mascot channel must stay <= 147,456 B');
 
-  // Verify packaging scripts & install-manifest auto-include src/runtime/mascot-hop-transition.js and mascot-winter-decor.js
-  const nativeEntries = new Set(collectNativePluginEntries().map((e) => e.name));
-  assert.ok(nativeEntries.has('native-plugin/src/runtime/mascot-hop-transition.js'), 'build-common native-plugin must include mascot-hop-transition.js');
-  assert.ok(nativeEntries.has('native-plugin/src/runtime/mascot-winter-decor.js'), 'build-common native-plugin must include mascot-winter-decor.js');
-  const linuxEntries = new Set(collectLinuxPortableEntries().map((e) => e.name));
-  assert.ok(linuxEntries.has('obsidian-prism-linux/native-plugin/src/runtime/mascot-hop-transition.js'), 'build-linux portable archive must include mascot-hop-transition.js');
-  assert.ok(linuxEntries.has('obsidian-prism-linux/native-plugin/src/runtime/mascot-winter-decor.js'), 'build-linux portable archive must include mascot-winter-decor.js');
+  // Verify portable ZIP packager & install-manifest auto-include src/runtime/mascot-hop-transition.js and mascot-winter-decor.js
+  const portableEntries = new Set(collectPluginFiles().map((e) => e.rel));
+  assert.ok(portableEntries.has('src/runtime/mascot-hop-transition.js'), 'portable ZIP must include mascot-hop-transition.js');
+  assert.ok(portableEntries.has('src/runtime/mascot-winter-decor.js'), 'portable ZIP must include mascot-winter-decor.js');
   const installManifest = require(path.join(ROOT, 'src', 'platform', 'install-manifest.cjs'));
   const managedSrcFiles = installManifest.collectManagedSubdirFiles(ROOT, 'src');
   assert.ok(managedSrcFiles.includes('src/runtime/mascot-winter-decor.js'), 'install-manifest managed src scan must include mascot-winter-decor.js');
@@ -733,13 +729,9 @@ test('6) End-to-end ui-runtime + Ch10 mascot wiring, complete dispose/teardown &
   });
 
   const uiMainFactory = require(path.join(ROOT, 'ui-runtime.js'));
-  const i18nCore = require(path.join(ROOT, 'i18n-core.js'));
-  const i18nLocales = require(path.join(ROOT, 'i18n-locales.js'));
   const hopSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'mascot-hop-transition.js'), 'utf8');
 
   const sb = env.win;
-  sb.__agPrismI18nCore = i18nCore;
-  sb.__agPrismI18nLocales = i18nLocales;
   sb.__agDualMascotRig = {
     mountDualMascotStage(rootEl) {
       const a = env.mkEl('div', { class: 'ag-v2-mascot-actor' });
@@ -853,13 +845,9 @@ test('7) Real Antigravity Split View DOM ([data-main-content-body] > [data-split
 
   // End-to-end ui-runtime check on the real nested Split View DOM
   const uiMainFactory = require(path.join(ROOT, 'ui-runtime.js'));
-  const i18nCore = require(path.join(ROOT, 'i18n-core.js'));
-  const i18nLocales = require(path.join(ROOT, 'i18n-locales.js'));
   const hopSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'mascot-hop-transition.js'), 'utf8');
 
   const sb = env.win;
-  sb.__agPrismI18nCore = i18nCore;
-  sb.__agPrismI18nLocales = i18nLocales;
   sb.__agDualMascotRig = {
     mountDualMascotStage(rootEl) {
       const a = env.mkEl('div', { class: 'ag-v2-mascot-actor' });
@@ -952,13 +940,9 @@ test('8) ask_question 问答卡与 side-question-panel 点击焦点转移 + 多 
 
   // 2) 端到端 ui-runtime 验证：多 conversation-view 场景点击 pane2 问答卡可切焦点并立刻 peek，且全局无归属 takeover 卡也不被多 CV 误跳过
   const uiMainFactory = require(path.join(ROOT, 'ui-runtime.js'));
-  const i18nCore = require(path.join(ROOT, 'i18n-core.js'));
-  const i18nLocales = require(path.join(ROOT, 'i18n-locales.js'));
   const hopSrc = fs.readFileSync(path.join(ROOT, 'src', 'runtime', 'mascot-hop-transition.js'), 'utf8');
 
   const sb = env.win;
-  sb.__agPrismI18nCore = i18nCore;
-  sb.__agPrismI18nLocales = i18nLocales;
   let lastYieldMode = 'none';
   sb.__agDualMascotRig = {
     mountDualMascotStage(rootEl, initOpts) {
@@ -990,8 +974,6 @@ test('8) ask_question 问答卡与 side-question-panel 点击焦点转移 + 多 
   api.sync();
   assert.ok(pane2.card.querySelector('.ag-cs-crab'), '点击 pane2 问答卡后主宠应转移到 pane2');
   assert.equal(lastYieldMode, 'peek', 'pane2 问答卡可见时主宠必须进入 peek');
-  assert.equal(tkCard.getAttribute('data-ag-cs-prism-box'), '1', '问答卡必须启用 prism-box');
-  assert.equal(tkCard.getAttribute('data-ag-cs-prism-reflect'), 'bottom', '问答卡必须启用底边环境棱镜反射');
 
   // 切回 pane1 且移除 pane2 局部 takeover，挂载全局无 CV 归属的可见 takeover 卡 -> 多 conversation-view 下仍应触发 peek
   tkCard.remove();

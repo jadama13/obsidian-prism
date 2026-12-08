@@ -1023,7 +1023,7 @@ test('document.hidden suppresses idle/active frame draws in both createGlyphFiel
   glow.dispose();
 });
 
-test('style.css enforces GPU compositor offloading, dual daylight presets (Crystal & Alabaster), and core specificity guards', () => {
+test('style.css enforces GPU compositor offloading, balanced braces, and zero host material/backdrop overrides', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
   let cssBraces = 0;
   for (const ch of css) {
@@ -1032,65 +1032,14 @@ test('style.css enforces GPU compositor offloading, dual daylight presets (Cryst
     assert.ok(cssBraces >= 0, 'style.css must never close an unopened brace');
   }
   assert.equal(cssBraces, 0, 'style.css curly braces must be 100% balanced');
+  assert.equal(css.includes('backdrop-filter'), false, 'personal-lite style.css must have zero backdrop-filter / frosted glass');
+  assert.equal(css.includes('blur('), false, 'personal-lite style.css must not apply any blur()');
 
-  // 1) 常驻底部输入舱与首页大面板彻底拔除 backdrop-filter，仅小面积临时浮层保留 blur(16px)
-  const composerBlock = css.match(/& \.surface-composer-card\{[\s\S]*?\n\}/)?.[0] || '';
-  assert.ok(composerBlock.includes('backdrop-filter:none !important'), '.surface-composer-card must force backdrop-filter:none !important');
-  assert.equal(composerBlock.includes('blur('), false, '.surface-composer-card must not apply any blur()');
-
-  const homePanelLine = css.split('\n').find((l) => l.startsWith('.ag-cs-home-panel{')) || '';
-  assert.ok(homePanelLine.includes('backdrop-filter:none'), '.ag-cs-home-panel must disable backdrop-filter');
-  assert.equal(homePanelLine.includes('blur('), false, '.ag-cs-home-panel must not apply blur()');
-
-  assert.ok(css.includes('backdrop-filter:blur(16px)'), 'Transient popovers (.agy-overlay / overview-panel) should retain moderate blur(16px)');
-  assert.equal(css.includes('blur(20px)'), false);
-  assert.equal(css.includes('blur(24px)'), false);
-
-  // 2) 流式吐字移除逐词 filter:blur(4px)，100% 纯 GPU 合成层属性 + 收敛侧栏无限滤镜位移
   const streamKeyframe = css.split('\n').find((l) => l.startsWith('@keyframes ag-cs-stream-chunk')) || '';
-  assert.ok(streamKeyframe.includes('translate3d(0,2.5px,0)'), 'ag-cs-stream-chunk must use pure GPU translate3d(0, 2.5px, 0)');
+  assert.ok(streamKeyframe.includes('translate3d(0, 2.5px, 0)') || streamKeyframe.includes('translate3d(0,2.5px,0)'), 'ag-cs-stream-chunk must use pure GPU translate3d');
   assert.equal(streamKeyframe.includes('filter'), false, 'ag-cs-stream-chunk must never animate filter/blur');
   assert.equal(css.includes('ag-cs-row-aurora'), false, 'Expensive background-position row-aurora loop must be removed');
   assert.equal(css.includes('ag-cs-pill-breath'), false, 'Expensive filter:brightness pill-breath loop must be removed');
-
-  // 3) 关键特异性与防黑边防线（滚动视口禁用全屏离屏 mask-image 解锁 GPU 合成快速滚动）+ warm/claude 暖调同享 + .ag-prism-thought-raw-toggle 零闪烁保护
-  assert.ok(css.includes('[data-testid="autoscroll-viewport"]{-webkit-mask-image:none !important;mask-image:none !important;}'));
-  assert.ok(css.includes('&[data-ag-cs-style][data-ag-cs-style] [data-testid="thinking-collapsible-trigger"]+div{'));
-  assert.ok(css.includes('&[data-ag-cs-style][data-ag-cs-style] [data-testid="thinking-collapsible-trigger"][aria-expanded="true"]+div{'));
-  assert.ok(css.includes('[data-ag-cs-palette="warm"]'));
-  assert.ok(css.includes('.ag-prism-thought-raw-toggle{') && css.includes('animation:none !important'));
-
-  // 4) 双浅色白昼光学重塑（Daylight Crystal & Warm Alabaster）+ Hero C/D/E 非白扫白高饱和宝石四色
-  for (const token of [
-    '--sidebar:#E8EEF6 !important',
-    '--background:#F4F7FB !important',
-    '--ag-cs-bubble:#EAF1FB',
-    'data-ag-cs-light-preset="alabaster"',
-    '--sidebar:#EBE6DC !important',
-    '--background:#F6F4EE !important',
-    '--ag-cs-bubble:#EFECE2',
-    '--ag-cs-run-core:#FFFFFF',
-    '--ag-cs-run-star:#2563EB',
-    '--ag-cs-thought-rule:rgba(37,99,235,.45)',
-    '@keyframes ag-cs-sonar-pulse-light',
-    'rgba(37,99,235,.065)',
-  ]) {
-    assert.ok(css.includes(token), `Expected style.css to include daylight optical token: ${token}`);
-  }
-  assert.equal(css.includes('rgba(255,255,255,.98)'), false, 'Light Hero C caustic must not sweep white-on-white rgba(255,255,255,.98)');
-
-  // 5) Wave 2: 可折叠设置手风琴外壳 (.ag-cs-settings-fold-head / .ag-cs-settings-fold-body) 与「关于、Git 更新与致谢」卡片 (.ag-cs-about-box)
-  for (const w2Token of [
-    '.ag-cs-settings-fold-head',
-    '.ag-cs-settings-fold-body',
-    '.ag-cs-settings-fold-chevron',
-    '.ag-cs-about-box',
-    '.ag-cs-repo-chip',
-    '.ag-cs-repo-sync-btn',
-    '.ag-cs-about-disclaimer',
-  ]) {
-    assert.ok(css.includes(w2Token), `Expected Wave 2 settings/about CSS selector: ${w2Token}`);
-  }
 });
 
 test('Wave 2: mountBrandHorizonGlow exhibits visible aurora drift and breathing amplitude across speed=0.65~1.8', () => {

@@ -4,6 +4,7 @@
     "main.mjs"
   ],
   "restart_policy": "always",
-  "display_name": "Obsidian Prism Daemon",
-  "description": "Zero-ASAR live optical UI injection, reload persistence, Git sync bridge, and on-demand telemetry for Obsidian Prism."
+  "version": "1.0.0",
+  "display_name": "Prism Pet & Motion Daemon",
+  "description": "Zero-ASAR live injection daemon for pixel mascots, conversation motion/aura/ripple, starfield effort slider, and /btw context menu (Powertools-compatible)."
 }

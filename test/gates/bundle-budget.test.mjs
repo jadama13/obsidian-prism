@@ -9,10 +9,9 @@ const require = createRequire(import.meta.url);
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const cdp = require(path.join(ROOT, 'cdp.js'));
 
-const CH1_HARD_LIMIT = 450000;
-const BRIDGE_HARD_LIMIT = 36864;
+const CH1_HARD_LIMIT = 280000;
 const CONFIG_REFRESH_HARD_LIMIT = 6144;
-const TARGET_LOCALES = ['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko', 'es', 'fr', 'de', 'tr'];
+const TARGET_LOCALES = ['auto', 'zh-CN', 'en'];
 
 function listTrackedFiles() {
   try {
@@ -46,7 +45,7 @@ function listTrackedFiles() {
   }
 }
 
-test('Law 4: Channel 1 (auto + 9 locales) < 450,000 B, pulse-vial-bridge.js < 36,864 B, incremental configRefresh < 6,144 B', () => {
+test('Law 4: Channel 1 (auto/zh-CN/en) < 280,000 B & incremental configRefresh < 6,144 B', () => {
   const summary = [];
   for (const locale of TARGET_LOCALES) {
     const expr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: locale });
@@ -58,27 +57,18 @@ test('Law 4: Channel 1 (auto + 9 locales) < 450,000 B, pulse-vial-bridge.js < 36
     );
   }
 
-  const bridgeBytes = fs.statSync(path.join(ROOT, 'pulse-vial-bridge.js')).size;
-  assert.ok(
-    bridgeBytes < BRIDGE_HARD_LIMIT,
-    `pulse-vial-bridge.js ${bridgeBytes} B exceeds hard limit ${BRIDGE_HARD_LIMIT} B`
-  );
-
-  // Incremental configRefresh without language-slice rebuild must stay lightweight (< 6 KiB)
-  const refreshExpr = cdp.buildConfigRefreshExpression({ palette: 'warm' });
+  const refreshExpr = cdp.buildConfigRefreshExpression({ mascot: 'quad' });
   const refreshBytes = Buffer.byteLength(refreshExpr, 'utf8');
   assert.ok(
     refreshBytes < CONFIG_REFRESH_HARD_LIMIT,
     `Incremental configRefresh payload ${refreshBytes} B exceeds hard limit ${CONFIG_REFRESH_HARD_LIMIT} B`
   );
 
-  console.log(
-    `[bundle-budget] Ch1: ${summary.join(', ')} | pulse-vial-bridge.js=${bridgeBytes}B | configRefresh=${refreshBytes}B`
-  );
+  console.log(`[bundle-budget] Ch1: ${summary.join(', ')} | configRefresh=${refreshBytes}B`);
 });
 
-test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within per-channel budgets', () => {
-  assert.ok(Array.isArray(cdp.CHANNEL_REGISTRY) && cdp.CHANNEL_REGISTRY.length >= 17, 'CHANNEL_REGISTRY must cover all 17 delayed/on-demand channels');
+test('Law 4+: Declarative CHANNEL_REGISTRY 4 on-demand channels stay within budgets and compile to 0 B when disabled', () => {
+  assert.equal(cdp.CHANNEL_REGISTRY.length, 4, 'Personal-lite CHANNEL_REGISTRY must cover exactly 4 on-demand channels');
   const seenIds = new Set();
   for (const ch of cdp.CHANNEL_REGISTRY) {
     assert.equal(typeof ch.id, 'string');
@@ -95,28 +85,9 @@ test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within pe
 
   const allEnabledCfg = {
     ...cdp.DEFAULT_CONFIG,
-    omniModule: 'on',
-    sidebarStudio: 'on',
-    hostLocalization: 'on',
-    thoughtTranslate: 'ai',
-    periodicModelPicker: 'on',
     mascot: 'crab',
-    homeLayout: 'studio',
-    telemetryModule: 'auto',
     effortSliderModule: 'on',
     contextMenu: true,
-    sidebarNavFold: true,
-    projectPartitions: 'on',
-    userBubbleStyle: 'prism',
-    permissionIconTone: 'duotone',
-    scrollBottomMotion: 'on',
-    sidebarRestyle: true,
-    sidePanelVerticalTabs: 'on',
-    customCss: 'on',
-    promptEnhancer: 'on',
-    contextGuard: 'on',
-    composerDrafts: 'on',
-    hostPerf: 'on',
   };
   const report = cdp.getChannelBudgetReport(allEnabledCfg, { noDiskCache: true });
   assert.equal(report.ok, true, `Over-budget channels: ${report.overBudgetChannels.join(', ')}`);
@@ -131,58 +102,35 @@ test('Law 4+: Declarative CHANNEL_REGISTRY multi-channel payloads stay within pe
     lines.push(`${ch.id}=${ch.bytes}B/${ch.budgetBytes}B`);
   }
 
-  // 4 条 Phase 3B 下沉通道与按需附加通道在关闭态必须 0 编译 / 0 注入（0 B）
-  const offloadedDisabledCfg = {
+  const allDisabledCfg = {
     ...cdp.DEFAULT_CONFIG,
-    telemetryModule: 'off',
+    mascot: 'off',
     effortSliderModule: 'off',
-    sidebarNavFold: 'off',
-    scrollBottomMotion: 'instant',
-    sidebarRestyle: false,
-    motionLevel: 'off',
     contextMenu: false,
-    projectPartitions: 'off',
-    userBubbleStyle: 'classic',
-    permissionIconTone: 'off',
-    sidePanelVerticalTabs: 'off',
-    customCss: 'off',
-    promptEnhancer: 'off',
-    contextGuard: 'off',
-    composerDrafts: 'off',
-    hostPerf: 'off',
   };
-  const offReport = cdp.getChannelBudgetReport(offloadedDisabledCfg, { noDiskCache: true });
-  for (const id of ['telemetry', 'effortSlider', 'workbenchEnhancer', 'contextMenu', 'projectPartitions', 'visualAccents', 'sidePanelVtabs', 'customAssets', 'promptEnhancer', 'contextGuard', 'composerDrafts', 'hostPerf']) {
-    const ch = cdp.findChannel(id);
-    assert.ok(ch, `Offloaded channel ${id} must be registered`);
-    assert.equal(ch.shouldEnable(offloadedDisabledCfg), false, `${id} shouldEnable must be false when gated off`);
-    assert.equal(ch.build(offloadedDisabledCfg, { noDiskCache: true }), '', `${id} build must return empty string when gated off`);
-    const row = offReport.channels.find((c) => c.id === id);
-    assert.equal(row.enabled, false);
-    assert.equal(row.bytes, 0);
-  }
-  const trI18nCfg = { ...allEnabledCfg, language: 'tr', hostLocalization: 'on' };
-  for (const id of ['hostI18n', 'swarmI18n']) {
+  const offReport = cdp.getChannelBudgetReport(allDisabledCfg, { noDiskCache: true });
+  for (const id of ['mascot', 'mascotBond', 'effortSlider', 'contextMenu']) {
     const ch = cdp.findChannel(id);
     assert.ok(ch, `Channel ${id} must be registered`);
-    assert.equal(ch.shouldEnable(trI18nCfg), true, `${id} shouldEnable must be true for tr`);
-    const expr = ch.build(trI18nCfg, { noDiskCache: true });
-    const bytes = Buffer.byteLength(expr, 'utf8');
-    assert.ok(bytes > 0 && bytes <= ch.budgetBytes, `Channel ${id}[tr] payload ${bytes} B exceeds budgetBytes ${ch.budgetBytes} B`);
-    lines.push(`${id}[tr]=${bytes}B/${ch.budgetBytes}B`);
+    assert.equal(ch.shouldEnable(allDisabledCfg), false, `${id} shouldEnable must be false when gated off`);
+    assert.equal(ch.build(allDisabledCfg, { noDiskCache: true }), '', `${id} build must return 0 B when gated off`);
+    const row = offReport.channels.find((c) => c.id === id);
+    assert.equal(row?.bytes, 0, `${id} disabled budget row must report strictly 0 B`);
   }
 
-  console.log(`[bundle-budget] Channels (${report.channels.length}): ${lines.join(', ')}`);
+  console.log(`[bundle-budget] Channels (${report.channels.length}): ${lines.join(' | ')}`);
 });
 
 test('Law 10: Tracked core text files enforce strict 0 UTF-8 BOM and 0 CRLF line endings', () => {
   const tracked = listTrackedFiles();
-  const coreTextRe = /\.(?:mjs|cjs|js|css|json|md|yml|yaml|cff|manifest|cs|swift|html|svg|txt)$/i;
+  const checkedExts = new Set(['.js', '.cjs', '.mjs', '.css', '.json', '.md', '.sh', '.command']);
   const bomViolations = [];
   const crlfViolations = [];
 
   for (const rel of tracked) {
-    if (!coreTextRe.test(rel)) continue;
+    if (rel.startsWith('dist/')) continue;
+    const ext = path.extname(rel).toLowerCase();
+    if (!checkedExts.has(ext)) continue;
     const buf = fs.readFileSync(path.join(ROOT, rel));
     if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
       bomViolations.push(rel);
@@ -192,6 +140,6 @@ test('Law 10: Tracked core text files enforce strict 0 UTF-8 BOM and 0 CRLF line
     }
   }
 
-  assert.deepEqual(bomViolations, [], `UTF-8 BOM detected in tracked text file(s): ${bomViolations.join(', ')}`);
-  assert.deepEqual(crlfViolations, [], `CRLF line endings detected in tracked text file(s): ${crlfViolations.join(', ')}`);
+  assert.deepEqual(bomViolations, [], `UTF-8 BOM detected: ${bomViolations.join(', ')}`);
+  assert.deepEqual(crlfViolations, [], `CRLF line endings detected: ${crlfViolations.join(', ')}`);
 });

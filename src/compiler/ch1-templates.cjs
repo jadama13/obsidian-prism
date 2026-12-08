@@ -184,47 +184,21 @@ function createCh1Templates({
         const rm = (s) => qa(s).forEach((n) => n.remove?.());
         const ra = (s) => de && s.split(',').forEach((a) => de.removeAttribute?.(a));
         const P = (k) => W['__agPrism' + k], sy = (k, on, ...a) => T(() => P(k)?.[on ? 'sync' : 'destroy']?.(...a));
-        const dw = (s, p = '') => s.split(',').forEach((k) => { T(() => delete W[p + k]); T(() => delete G[p + k]); });
-        T(() => (off(e?.telemetryModule) ? (api.detachTelemetry?.(), P('Telemetry')?.destroy?.()) : (P('Telemetry')?.sync?.(e), api.syncTelemetry?.())));
+        const dw = (s) => s.split(',').forEach((k) => { T(() => delete W[k]); T(() => delete G[k]); });
         sy('EffortSlider', !off(e?.effortSliderModule), e);
         if (off(e?.contextMenu)) sy('ContextMenu', 0);
-        sy('InlineDiff', !off(e?.inlineDiff), e);
-        for (const k of 'Thought|VisualAccents|Dock'.split('|')) sy(k, 1, e);
-        sy('Omni', e?.omniModule !== 'off', e, P('OmniServerMeta') || null);
-        sy('Sidebar', 1, e, P('SidebarMeta') || null);
-        if (e?.sidebarStudio !== 'on') { sy('Sidebar', 0); delete W.__agPrismSidebar; ra('data-ag-prism-mode,data-ag-prism-chat-kind,data-ag-prism-chat-telemetry,data-ag-cs-space,data-ag-cs-space-palette,data-ag-cs-space-accent'); }
-        T(() => {
-          const m = e?.hostLocalization, l = e?.language, hi = W.__agPrismHostI18n;
-          const navL = String((typeof navigator !== 'undefined' && (navigator.languages?.[0] || navigator.language)) || '').trim();
-          if (m === 'off' || m === 'on') hi?.setMode?.(m);
-          else if ((l && l !== 'zh-CN' && l !== 'tr' && l !== 'auto') || ((!l || l === 'auto') && navL && !/^(?:zh(?:$|-(?:cn|hans|sg)(?:-|$))|tr(?:$|-))/i.test(navL))) hi?.destroy?.();
-          else hi?.setMode?.('auto');
-        });
         if (off(e?.mascot)) {
-          T(() => { W.__agDualMascotRig?.dispose?.(); P('MascotHop')?.dispose?.(); api.sync?.(); });
-          T(() => qa('.ag-cs-crab,.ag-cs-dual-stage,.ag-cs-crab-stage,.ag-cs-mascot-stage,.ag-v2-mascot-stage,.ag-v2-habitat-prop').forEach((n) => { T(() => n.__agMascotApi?.dispose?.()); n.remove?.(); }));
+          T(() => { W.__agDualMascotRig?.dispose?.(); P('MascotHop')?.dispose?.(); P('MascotCodexUi')?.dispose?.(); api.sync?.(); });
+          T(() => qa('.ag-cs-crab,.ag-cs-dual-stage,.ag-v2-habitat-prop,.ag-prism-mascot-hop-layer').forEach((n) => { T(() => n.__agMascotApi?.dispose?.()); n.remove?.(); }));
           T(() => qa('[data-ag-cs-crab-anchor]').forEach((n) => n.removeAttribute?.('data-ag-cs-crab-anchor')));
           rm('#ag-prism-mascot-hop-style'); ra('data-ag-cs-has-crab,data-ag-cs-mascot-drag');
           dw('__agDualMascotRig,__agPrismMascotArt,__agPrismMascotHop');
         }
-        if (e?.homeLayout && e.homeLayout !== 'studio') T(() => { api.detachHomeStudio?.(); rm('#ag-prism-studio-v101-css,.ag-cs-home-panel-seat,.ag-cs-home-panel'); ra('data-ag-prism-scope'); dw('__agPrismHomeStudioPanel,__agHomeStudioPanel'); });
-        if (off(e?.periodicModelPicker)) {
-          T(() => {
-            sy('PeriodicStub', 0); sy('PeriodicPicker', 0);
-            ra('data-ag-prism-periodic-picker,data-ag-pp-open,data-ag-pp-holding');
-            rm('#ag-prism-periodic-stub-css,#ag-prism-periodic-picker-css,#ag-prism-periodic-picker-root,.ag-pp-hold-ring,.ag-pp-mini-keycap');
-            dw('PeriodicStub,PeriodicStubFactory,PeriodicPicker,PeriodicPickerFactory,Keyboard3D,PeriodicKeyboard3D,OledScreen,GrainAssets', '__agPrism');
-            dw('PendingOpen,FullLoaded,StubHash,AudioFx,ModelCatalog,HostBridge,BentoUi,PbrGrainAssets,OledScreen,Keyboard3D', '__agPeriodic');
-          });
-        }
-        sy('ProjectPartitions', e?.projectPartitions === 'on' || e?.projectPartitions === true, e);
-        de && (e?.thoughtTranslate && e.thoughtTranslate !== 'off' ? de.setAttribute('data-ag-prism-thought-view', e.thoughtView === 'bilingual' ? 'bilingual' : 'immersive') : ra('data-ag-prism-thought-view'), de.setAttribute('data-ag-prism-sidebar-studio', e?.sidebarStudio === 'on' ? 'on' : 'off'));
         T(() => {
           const pm = P('BatteryPowerGuard')?.isBatterySaving?.(D) ? 'performance' : e?.performanceMode;
           if (P('DomBus')?.applyPerformanceMode) P('DomBus').applyPerformanceMode(pm, D, W);
           else if (de && pm) de.setAttribute('data-ag-cs-perf-mode', pm === 'eco' ? 'performance' : pm === 'auto' ? 'balanced' : pm);
           P('ApplyIgnoreReducedMotion')?.(!!e?.ignoreReducedMotion);
-          P('FontCustomizer')?.applyCustomFonts?.(e, D);
         });
         return { refreshed: true, version: api.version };
       }

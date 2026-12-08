@@ -5,7 +5,6 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_ROOT_DIR, defaultCdp } from './constants.mjs';
 import { writeFileAtomicSync, canonicalRealpathSync } from './fs-atomic.mjs';
-import { cleanupLedgerSyncBestEffort } from './wallpaper-scene-ledger.mjs';
 
 export const WINDOWS_DAEMON_IMAGE_RE =
   /^(?:node|nodejs|obsidian-prism(?:-watcher)?|watcher|agy-claude-style|antigravity|electron|agy)(?:\.exe)?$/i;
@@ -342,7 +341,6 @@ export class PidLockManager {
       const killer = typeof killProcess === 'function' ? killProcess : (pid) => process.kill(pid);
       try {
         killer(prevPid);
-        cleanupLedgerSyncBestEffort({ ledgerPath: sceneLedgerPath, sidecarDataDir, execFileSyncImpl });
         return true;
       } catch {
         return false;

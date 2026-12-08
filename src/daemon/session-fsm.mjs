@@ -1,7 +1,16 @@
 // Obsidian Prism 显式分层有限状态机（Host FSM + Per-Window Entry FSM + Per-Channel 熔断器 + 配置 SHA-256 指纹 + 目标事件过滤）
 import crypto from 'node:crypto';
 import { sanitizeLogLine } from '../../sidecars/daemon/redact.mjs';
-import { extractScopeKeyFromUri } from './telemetry-scope.mjs';
+
+function extractScopeKeyFromUri(rawUri) {
+  if (typeof rawUri !== 'string' || !rawUri.trim()) return '';
+  try {
+    const u = new URL(rawUri);
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return rawUri.split(/[?#]/)[0];
+  }
+}
 
 export const HOST_FSM_STATES = Object.freeze({
   IDLE: 'IDLE',

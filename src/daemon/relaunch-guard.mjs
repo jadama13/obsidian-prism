@@ -1,7 +1,7 @@
 // Obsidian Prism 快捷方式 CDP 参数退避同步与无端口重启弹窗守卫（Tier 1，独立组合类，无原型 Mixin）
 import fs from 'node:fs';
 import path from 'node:path';
-import { discoverActivePort } from './constants.mjs';
+import { discoverActivePort, isPowertoolsInstalled } from './constants.mjs';
 import { isAutomatedTestRuntime } from './pid-lock.mjs';
 
 export class RelaunchGuard {
@@ -17,11 +17,13 @@ export class RelaunchGuard {
     isRunning = () => false,
     hasLoopTimer = () => false,
     log = () => {},
+    powertoolsCheck = null,
   } = {}) {
     this._rootDir = rootDir;
     this._overridePort = overridePort;
     this._portFile = portFile;
     this._relaunchHooks = relaunchHooks;
+    this._powertoolsCheck = typeof powertoolsCheck === 'function' ? powertoolsCheck : isPowertoolsInstalled;
     this.noPortRelaunchThresholdMs = Math.max(50, Number(noPortRelaunchThresholdMs) || 8000);
     this.shortcutCheckIntervalMs = Math.max(1000, Number(shortcutCheckIntervalMs) || 300000);
     const backoffMs = Number(shortcutBackoffIntervalMs);
@@ -50,11 +52,22 @@ export class RelaunchGuard {
     this._rootDir = dir;
   }
 
+  isPowertoolsDeferActive() {
+    try {
+      const diskCfg = this.readDiskRawConfig();
+      if (diskCfg && diskCfg.autoPromptCdpRelaunch === true) return false;
+      return Boolean(this._powertoolsCheck());
+    } catch {
+      return false;
+    }
+  }
+
   isRelaunchGuardAllowed() {
     if (this._relaunchHooks) return true;
     if (isAutomatedTestRuntime()) return false;
     if (process.env.PRISM_NO_RELAUNCH_PROMPT === '1') return false;
     if (this._overridePort) return false;
+    if (this.isPowertoolsDeferActive()) return false;
     return true;
   }
 

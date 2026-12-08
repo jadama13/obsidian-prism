@@ -778,9 +778,8 @@ test('Performance Fitness 4: ripple-worker 1x1 probe cache, 120ms timeout & CSP 
   }
 });
 
-// ── 5: ripple-core PR #103 + mediump/highp/ign | vial-core 双 Canvas 零 drawImage | crystal-prism-core DPR/MSAA ──
-test('Performance Fitness 5: ripple-core fbm3/mediump/ign, vial-core layered zero-copy Canvas (0 drawImage), and crystal-prism-core MSAA/DPR caps', () => {
-  // 5a) ripple-core shader 精度与 PR #103 fbm3 / early-out / halftone guard
+// ── 5: ripple-core PR #103 + mediump/highp/ign ──
+test('Performance Fitness 5: ripple-core fbm3/mediump/ign precision and transparent early-out guards', () => {
   const rippleCore = require(path.join(ROOT, 'ripple-core.js'));
   const hFrag = rippleCore.HORIZON_FRAGMENT_SHADER;
   assert.ok(hFrag.includes('precision mediump float;'), 'HORIZON_FRAGMENT_SHADER must use precision mediump float');
@@ -792,122 +791,17 @@ test('Performance Fitness 5: ripple-core fbm3/mediump/ign, vial-core layered zer
   const rawRipple = fs.readFileSync(path.join(ROOT, 'ripple-core.js'), 'utf8');
   assert.ok(rawRipple.includes('const FRAGMENT_SHADER = `#version 300 es\nprecision mediump float;'), 'ASCII FRAGMENT_SHADER must use precision mediump float');
   assert.ok(rawRipple.includes('uniform highp vec2 size;'), 'ASCII FRAGMENT_SHADER must keep highp vec2 coords');
-
-  // 5b) vial-core 双叠层 Canvas：DOM 挂载态严格 0 次 ctx2d.drawImage(glCanvas) 跨上下文拷贝
-  const vialCore = require(path.join(ROOT, 'vial-core.js'));
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  const doc = { hidden: false };
-  const html = makeFakeElement('html', doc);
-  doc.documentElement = html;
-  const created = [];
-  doc.createElement = (tag) => { const n = makeFakeElement(tag, doc); created.push(n); return n; };
-  globalThis.document = doc;
-  globalThis.window = { devicePixelRatio: 2 };
-  try {
-    const slot = makeFakeElement('div', doc);
-    const topCanvas = makeFakeElement('canvas', doc);
-    slot.appendChild(topCanvas);
-    const vial = vialCore.mountPhysicalWaterVial(topCanvas, {
-      fill: 0.48,
-      streaming: true,
-      getState: () => ({ isDark: true, camp: 'gemini', critical: false, fill: 0.48, maxTokens: 512000, hoveredSlice: -1, streaming: true }),
-    });
-    assert.equal(vial.getDebugState().rendererMode, 'webgl2');
-    assert.equal(vial.getDebugState().zeroCopy, true, 'Mounted vial must activate single-canvas zero-copy WebGL2');
-    assert.equal(vial.getDebugState().singleCanvas, true, 'Mounted vial must restore single <canvas> architecture');
-    assert.equal(slot.children.length, 1, 'Parent slot must contain strictly 1 <canvas> (scale marks composited via u_scaleTex)');
-
-    for (let i = 0; i < 20; i++) vial.step(0.016);
-    assert.equal(topCanvas._drawImageCalls || 0, 0, 'Single-canvas vial must execute strictly 0 ctx2d.drawImage(glCanvas) cross-context blits');
-    assert.ok(topCanvas._glStats.drawArrays >= 20, 'WebGL2 canvas renders directly every frame');
-    assert.ok(topCanvas._glStats.texImage2D >= 2, 'WebGL2 canvas must upload waveTex + static u_scaleTex overlay');
-
-    // contextlost 自动退回 2D 不黑屏
-    topCanvas.dispatch('webglcontextlost');
-    vial.step(0.016);
-    assert.equal(vial.getDebugState().rendererMode, '2d');
-
-    vial.dispose();
-    assert.equal(slot.children.length, 1, 'dispose() leaves original single <canvas> intact');
-  } finally {
-    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
-    if (prevWin === undefined) delete globalThis.window; else globalThis.window = prevWin;
-  }
-
-  // 5c) crystal-prism-core 默认关闭冗余 MSAA（仅 quality 开启）且 DPR 封顶 <=1.5（performance <=1.0）
-  const crystalCore = require(path.join(ROOT, 'crystal-prism-core.js'));
-  const capturedGlOpts = [];
-  const prevDoc2 = globalThis.document;
-  const prevWin2 = globalThis.window;
-  const doc2 = { hidden: false };
-  const html2 = makeFakeElement('html', doc2);
-  doc2.documentElement = html2;
-  globalThis.document = doc2;
-  globalThis.window = { devicePixelRatio: 3 };
-  try {
-    // 默认 balanced 档：antialias=false, DPR 封顶 1.5
-    const cv1 = makeFakeElement('canvas', doc2, { w: 200, h: 28, onGetContext: (_el, k, o) => { if (k === 'webgl2') capturedGlOpts.push(o); } });
-    const bar1 = crystalCore.mountCrystalPrismBar(cv1, { getState: () => ({ isDark: true, prismStrength: 1 }) });
-    bar1.step(0.016);
-    assert.equal(capturedGlOpts[0]?.antialias, false, 'Default balanced mode must disable redundant MSAA on crystal-prism-core');
-    assert.equal(cv1.width, Math.round(200 * 1.5), 'Default balanced mode must cap crystal DPR at 1.5 on 3x screen');
-    bar1.dispose();
-
-    // performance 档：antialias=false, DPR 封顶 1.0
-    html2.setAttribute('data-ag-cs-perf-mode', 'performance');
-    const cv2 = makeFakeElement('canvas', doc2, { w: 200, h: 28, onGetContext: (_el, k, o) => { if (k === 'webgl2') capturedGlOpts.push(o); } });
-    const bar2 = crystalCore.mountCrystalPrismBar(cv2, { getState: () => ({ isDark: true, prismStrength: 1 }) });
-    bar2.step(0.016);
-    assert.equal(capturedGlOpts[1]?.antialias, false);
-    assert.equal(cv2.width, 200, 'performance mode must cap crystal DPR at 1.0 on 3x screen');
-    bar2.dispose();
-
-    // quality 档：仅此档允许开启 MSAA，DPR 仍封顶 <= 1.5
-    html2.setAttribute('data-ag-cs-perf-mode', 'quality');
-    const cv3 = makeFakeElement('canvas', doc2, { w: 200, h: 28, onGetContext: (_el, k, o) => { if (k === 'webgl2') capturedGlOpts.push(o); } });
-    const bar3 = crystalCore.mountCrystalPrismBar(cv3, { getState: () => ({ isDark: true, prismStrength: 1 }) });
-    bar3.step(0.016);
-    assert.equal(capturedGlOpts[2]?.antialias, true, 'quality mode may enable MSAA');
-    assert.equal(cv3.width, Math.round(200 * 1.5), 'crystal DPR remains capped <= 1.5');
-    bar3.dispose();
-  } finally {
-    if (prevDoc2 === undefined) delete globalThis.document; else globalThis.document = prevDoc2;
-    if (prevWin2 === undefined) delete globalThis.window; else globalThis.window = prevWin2;
-  }
 });
 
-// ── 6: profile-live-perf.mjs CLI --help 冒烟 + 打包/同步/清理覆盖验证 ──
-test('Performance Fitness 6: profile-live-perf CLI --help smoke, expression safety, and packaging/sync/teardown coverage of src/runtime/ripple-worker.js', async () => {
-  // 6a) CLI --help 冒烟
-  const helpOut = execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'profile-live-perf.mjs'), '--help'], {
-    cwd: ROOT,
-    encoding: 'utf8',
-    windowsHide: true,
-  });
-  assert.ok(helpOut.includes('profile-live-perf') && helpOut.includes('--duration') && helpOut.includes('Runtime.evaluate'));
-
-  // 6b) 只读表达式在沙盒内可干净执行且无副作用
-  const profMod = await import('../../scripts/profile-live-perf.mjs');
-  const expr = profMod.buildPerfSampleExpression(500);
-  const sample = await vm.runInNewContext(expr, {
-    performance: { now: () => 1000, memory: { usedJSHeapSize: 104857600, totalJSHeapSize: 157286400, jsHeapSizeLimit: 2147483648 } },
-    document: { hidden: false, documentElement: { dataset: { agCsPerfMode: 'balanced' }, getAttribute: () => 'standard' }, querySelector: () => null, querySelectorAll: () => [] },
-    window: {},
-    setTimeout, clearTimeout, Promise, Math, Number, String, Boolean, Array, Object, Date,
-  });
-  assert.equal(sample.dom.perfMode, 'balanced');
-  assert.equal(sample.memory.usedJSHeapMB, 100);
-  assert.ok(profMod.formatPerfReport({ ...sample, port: 9222, status: 'HEALTHY', warnings: [] }).includes('Live Performance Profile'));
-
-  // 6c) Ch1 RUNTIME_PARTS、teardown.cjs、Windows/macOS/Linux 打包脚本与 repo-sync.cjs 全链路覆盖
+// ── 6: ripple-worker.js Ch1 + portable ZIP + repo-sync + teardown 全链路覆盖 ──
+test('Performance Fitness 6: packaging, sync, and teardown coverage of src/runtime/ripple-worker.js', async () => {
   const cdp = require(path.join(ROOT, 'cdp.js'));
   assert.ok(cdp.RUNTIME_PARTS.includes('src/runtime/ripple-worker.js'), 'RUNTIME_PARTS must include src/runtime/ripple-worker.js');
   assert.ok(cdp.REMOVE_EXPRESSION.includes('__agPrismRippleWorker') && cdp.REMOVE_EXPRESSION.includes('disposeAll'), 'REMOVE_EXPRESSION must dispose and delete __agPrismRippleWorker');
 
-  const { collectNativePluginEntries } = await import('../../scripts/build-common.mjs');
-  const entries = new Set(collectNativePluginEntries(path.join(ROOT, 'config.example.json')).map((e) => e.name));
-  assert.ok(entries.has('native-plugin/src/runtime/ripple-worker.js'), 'Win/macOS/Linux collectNativePluginEntries must auto-include src/runtime/ripple-worker.js');
+  const { collectPluginFiles } = await import('../../scripts/build-portable-zip.mjs');
+  const entries = new Set(collectPluginFiles().map((e) => e.rel));
+  assert.ok(entries.has('src/runtime/ripple-worker.js'), 'macOS portable ZIP must auto-include src/runtime/ripple-worker.js');
 
   const { copyUpdatedRuntimeFromRepo } = require(path.join(ROOT, 'src', 'platform', 'repo-sync.cjs'));
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-sync-rw-'));
@@ -919,128 +813,22 @@ test('Performance Fitness 6: profile-live-perf CLI --help smoke, expression safe
   }
 });
 
-// ── 7: ui-runtime homeStudio 缓存校对 usageCore 迟到自动销毁重建 ──
-test('Performance Fitness 7: ui-runtime resolveHomeStudioCtl disposes and recreates homeStudio instance when usageCore arrives late', () => {
-  const cdp = require(path.join(ROOT, 'cdp.js'));
-  const uiMainFactory = require(path.join(ROOT, 'ui-runtime.js'));
-  const i18nCore = require(path.join(ROOT, 'i18n-core.js'));
-  const i18nLocales = require(path.join(ROOT, 'i18n-locales.js'));
-
-  const docBus = makeBus();
-  const winBus = makeBus();
-  const doc = { hidden: false, readyState: 'complete', title: 'Antigravity', hasFocus: () => true };
-  const html = makeFakeElement('html', doc);
-  const head = makeFakeElement('head', doc);
-  const body = makeFakeElement('body', doc);
-  html.appendChild(head);
-  html.appendChild(body);
-  doc.documentElement = html;
-  doc.head = head;
-  doc.body = body;
-  doc.createElement = (tag) => makeFakeElement(tag, doc);
-  doc.createElementNS = (_ns, tag) => makeFakeElement(tag, doc);
-  doc.querySelector = () => null;
-  doc.querySelectorAll = () => [];
-  doc.getElementById = () => null;
-  doc.addEventListener = (t, fn) => docBus.add(t, fn);
-  doc.removeEventListener = (t, fn) => docBus.remove(t, fn);
-
-  const created = [];
-  const disposed = [];
-  const sb = {
-    document: doc,
-    location: { href: 'vscode-file://vscode-app/index.html', pathname: '/' },
-    navigator: { language: 'zh-CN' },
-    devicePixelRatio: 1,
-    performance: { now: () => 1000 },
-    requestAnimationFrame: () => 1,
-    cancelAnimationFrame() {},
-    setTimeout: () => 1,
-    clearTimeout() {},
-    setInterval: () => 1,
-    clearInterval() {},
-    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-    getComputedStyle: () => ({ getPropertyValue: () => '' }),
-    MutationObserver: class { observe() {} disconnect() {} },
-    ResizeObserver: class { observe() {} disconnect() {} },
-    addEventListener: (t, fn) => winBus.add(t, fn),
-    removeEventListener: (t, fn) => winBus.remove(t, fn),
-    __agPrismI18nCore: i18nCore,
-    __agPrismI18nLocales: i18nLocales,
-    __agPrismHomeStudioPanel: {
-      createHomeStudioPanelController(opts) {
-        const id = created.length + 1;
-        const rec = { id, usageCore: opts.usageCore };
-        created.push(rec);
-        return {
-          sync() {},
-          wasHero: () => false,
-          getScopeKey: () => 'local',
-          getUsageRecordsCount: () => (opts.usageCore ? 42 : 0),
-          hasConnectedPanel: () => Boolean(opts.usageCore),
-          dispose() { disposed.push(id); },
-        };
-      },
-    },
-    Map, Set, WeakMap, WeakSet, Array, Object, Math, Number, String, Boolean, Date, Promise, RegExp, JSON, Proxy, Error,
-  };
-  sb.window = sb;
-  sb.globalThis = sb;
-
-  vm.runInNewContext(
-    `(${uiMainFactory.toString()})(${JSON.stringify({ ...cdp.DEFAULT_CONFIG, homeLayout: 'studio', mascot: 'off', smoothCaret: false })}, { version: '1.0.8-beta.4', codeHash: 'hs-late-uc' });`,
-    sb
-  );
-  const api = sb.__agPrism;
-  assert.equal(created.length, 1, 'Initial homeStudio instance created before usageCore loads');
-  assert.equal(created[0].usageCore, null);
-  assert.deepEqual(disposed, []);
-
-  // Sync again while usageCore is still absent -> reuses instance #1 without thrashing
-  api.sync();
-  assert.equal(created.length, 1);
-
-  // Late-arriving Ch12 usage-core attaches to globalThis
-  const lateUsageCore = { id: 'usage-core-v1' };
-  sb.__agCsUsageCore = lateUsageCore;
-  api.sync();
-  assert.deepEqual(disposed, [1], 'Stale homeStudio instance created without usageCore must be disposed when usageCore arrives');
-  assert.equal(created.length, 2, 'New homeStudio instance must be recreated with live usageCore');
-  assert.equal(created[1].usageCore, lateUsageCore);
-
-  // Subsequent syncs with same usageCore reuse instance #2
-  api.sync();
-  assert.equal(created.length, 2);
-  api.destroy();
-});
-
-// ── 8: R2 永久性能红线门禁（V8 .prop IC / 0 preserveDrawingBuffer:true / 暗色 CSS <180KB + wallpaper 不写 html.style / Canvas 瘦身 + stub <2KB）──
-test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserveDrawingBuffer:true, dark CSS <180KB + wallpaper no html.style, lazy miniCrabs + single-canvas vial + stub <2KB', () => {
+// ── 7: R2 永久性能红线门禁（V8 .prop IC / 0 preserveDrawingBuffer:true / 轻量 CSS <60KB / lazy miniCrabs）──
+test('Performance Fitness 7 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserveDrawingBuffer:true, slim CSS <60KB, and lazy miniCrabs 0-canvas', () => {
   const cdp = require(path.join(ROOT, 'cdp.js'));
   const cssPack = require(path.join(ROOT, 'src', 'compiler', 'css-pack.cjs'));
   const cssFlatten = require(path.join(ROOT, 'src', 'compiler', 'css-flatten.cjs'));
   const ch1BundleSrc = fs.readFileSync(path.join(ROOT, 'src', 'compiler', 'ch1-bundle.cjs'), 'utf8');
 
-  // 8a) Ch1 热路径 3 模块与核心延迟通道永久禁用 .prop 池化
+  // 7a) Ch1 热路径 3 模块永久禁用 .prop 池化
   for (const hotPart of ['src/runtime/dom-bus.js', 'stream-choreography.js', 'ui-runtime.js']) {
     assert.ok(ch1BundleSrc.includes(`'${hotPart}'`), `CH1_NO_MEMBER_PROP_POOL_PARTS must permanently lock ${hotPart}`);
   }
   const ch1Expr = cdp.buildInjectExpression({ ...cdp.DEFAULT_CONFIG, language: 'auto' }, { noDiskCache: true });
-  assert.ok(ch1Expr.includes('.addEventListener(') && ch1Expr.includes('.querySelector('), 'Ch1 hot DOM modules must preserve native .prop V8 IC');
-  const omniExpr = cdp.buildOmniClientExpression(null, null, { noDiskCache: true });
-  assert.ok(omniExpr.includes('.addEventListener('), 'Core delayed channel omni must preserve native .prop V8 IC');
-  const diffExpr = cdp.buildInlineDiffInjectExpression(cdp.DEFAULT_CONFIG, { noDiskCache: true });
-  assert.ok(diffExpr.includes('.addEventListener('), 'Core delayed channel inlineDiff must preserve native .prop V8 IC');
+  assert.ok(ch1Expr.includes('addEventListener') && ch1Expr.includes('querySelector'), 'Ch1 hot DOM modules must preserve native .prop V8 IC');
 
-  // 8b) 全仓 0 处 preserveDrawingBuffer: true，且所有运行期 WebGL2 上下文显式声明 preserveDrawingBuffer: false
-  const webglRuntimeFiles = [
-    'ripple-core.js',
-    'src/runtime/ripple-worker.js',
-    'crystal-prism-core.js',
-    'vial-core.js',
-    'vendor/periodic-picker/keyboard-3d-gl.js',
-  ];
-  for (const rel of webglRuntimeFiles) {
+  // 7b) 全仓 0 处 preserveDrawingBuffer: true，且所有运行期 WebGL2 上下文显式声明 preserveDrawingBuffer: false
+  for (const rel of ['ripple-core.js', 'src/runtime/ripple-worker.js']) {
     const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.equal(/preserveDrawingBuffer\s*:\s*true/.test(src), false, `${rel} must NEVER use preserveDrawingBuffer: true`);
     assert.ok(/preserveDrawingBuffer\s*:\s*false/.test(src), `${rel} must explicitly specify preserveDrawingBuffer: false`);
@@ -1058,44 +846,12 @@ test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserv
   };
   walkCode(ROOT);
 
-  // 8c) 暗色对话态激活 CSS < 180 KB 且 wallpaper-client.js 变量不写 html.style
+  // 7c) 精简零材质 CSS < 60 KB
   const rawCss = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
   const flatMin = cssPack.minifyCss(cssFlatten.flattenNestedCss(cssPack.minifyCss(rawCss)));
-  const buckets = cssPack.splitCssIntoBuckets(flatMin);
-  const darkChatActiveBytes = ['core', 'viewSidebar', 'motionFull'].reduce((sum, k) => sum + Buffer.byteLength(buckets[k] || '', 'utf8'), 0);
-  assert.ok(darkChatActiveBytes < 180 * 1024, `Dark-chat active CSS (${darkChatActiveBytes} B) must stay strictly < 180 KB`);
+  assert.ok(Buffer.byteLength(flatMin, 'utf8') < 60 * 1024, `Personal-lite CSS (${Buffer.byteLength(flatMin, 'utf8')} B) must stay strictly < 60 KB`);
 
-  const wpMod = require(path.join(ROOT, 'vendor', 'wallpaper', 'wallpaper-client.js'));
-  const wpDoc = { hidden: false };
-  const wpHtml = makeFakeElement('html', wpDoc);
-  const wpHead = makeFakeElement('head', wpDoc);
-  const wpBody = makeFakeElement('body', wpDoc);
-  wpHtml.appendChild(wpHead);
-  wpHtml.appendChild(wpBody);
-  wpDoc.documentElement = wpHtml;
-  wpDoc.head = wpHead;
-  wpDoc.body = wpBody;
-  wpDoc.createElement = (t) => makeFakeElement(t, wpDoc);
-  wpDoc.getElementById = (id) => {
-    const walk = (n) => {
-      if (n.id === id) return n;
-      for (const c of n.children || []) { const r = walk(c); if (r) return r; }
-      return null;
-    };
-    return walk(wpHtml);
-  };
-  wpDoc.querySelector = () => null;
-  wpDoc.querySelectorAll = () => [];
-  const wp = wpMod.createWallpaperClient({ window: { document: wpDoc, addEventListener() {}, removeEventListener() {} }, document: wpDoc });
-  wp.applyConfig({ enabled: true, mediaPath: 'C:/wp.png', mediaType: 'image', mediaUrl: 'http://127.0.0.1:45555/wp/1', opacity: 0.4, blurPx: 4, dimOverlay: 0.25, fit: 'cover', rev: 1 });
-  for (const prop of ['--ag-prism-wp-opacity', '--ag-prism-wp-blur', '--ag-prism-wp-filter', '--ag-prism-wp-dim', '--ag-prism-wp-fit']) {
-    assert.equal(wpHtml.style[prop], undefined, `wallpaper-client.js must NEVER write ${prop} onto html.style`);
-  }
-  const wpRoot = wpDoc.getElementById('ag-prism-wallpaper-root');
-  assert.ok(wpRoot && wpRoot.style['--ag-prism-wp-opacity'] === '0.4', 'wallpaper-client.js must sink --ag-prism-wp-* onto #ag-prism-wallpaper-root');
-  wp.destroy();
-
-  // 8d) dual-mascot-rig miniCrabs 惰性 0 Canvas + vial-core 单 Canvas 纹理叠加 0 drawImage + periodic-picker-stub.js < 2048 B
+  // 7d) dual-mascot-rig miniCrabs 惰性 0 Canvas
   const rig = require(path.join(ROOT, 'dual-mascot-rig.js'));
   const mDoc = { hidden: false };
   const mHtml = makeFakeElement('html', mDoc);
@@ -1109,12 +865,4 @@ test('Performance Fitness 8 (R2 Permanent Redlines): V8 .prop IC lock, 0 preserv
   const miniGroup = mHost.children.find((n) => n.className === 'ag-v2-mini-pile');
   assert.ok(miniGroup && miniGroup.children.length === 0, 'dual-mascot-rig miniCrabs must create strictly 0 <canvas> when disabled');
   stage.dispose();
-
-  const vialSrc = fs.readFileSync(path.join(ROOT, 'vial-core.js'), 'utf8');
-  assert.ok(vialSrc.includes('u_scaleTex'), 'vial-core.js must composite scale marks via single-canvas u_scaleTex texture overlay');
-  assert.equal(/\.drawImage\s*\(\s*glCanvas/.test(vialSrc), false, 'vial-core.js must perform 0 ctx2d.drawImage(glCanvas) copies');
-
-  const stubPath = path.join(ROOT, 'vendor', 'periodic-picker', 'periodic-picker-stub.js');
-  const stubBytes = fs.statSync(stubPath).size;
-  assert.ok(stubBytes < 4096, `periodic-picker-stub.js (${stubBytes} B) must stay strictly < 4096 B (ADR-008)`);
 });

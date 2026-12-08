@@ -56,9 +56,10 @@ function matchesSingle(el, rawSel) {
     if (!el.classList.contains(cm[1])) return false;
   }
   rem = rem.replace(/\.[a-zA-Z0-9_-]+/g, '');
-  for (const am of rem.matchAll(/\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]/g)) {
+  for (const am of rem.matchAll(/\[([a-zA-Z0-9_-]+)(?:(\^?=)"([^"]*)")?\]/g)) {
     if (!el.hasAttribute(am[1])) return false;
-    if (am[2] !== undefined && el.getAttribute(am[1]) !== am[2]) return false;
+    if (am[2] === '=' && el.getAttribute(am[1]) !== am[3]) return false;
+    if (am[2] === '^=' && !String(el.getAttribute(am[1]) || '').startsWith(am[3])) return false;
   }
   return true;
 }
@@ -961,7 +962,12 @@ test('12. Red-team robustness: Phase-1 upward .return store lookup beats deep 65
   const exprOff = cdp.buildInjectExpression({ contextMenu: false });
   assert.doesNotThrow(() => new vm.Script(exprOff));
   assert.ok(exprOff.includes('"contextMenu":false'), 'buildInjectExpression({ contextMenu: false }) must serialize contextMenu:false');
-  assert.ok(exprOff.includes('__agPrismContextMenu'), 'Channel 1 bundle must include context-menu-btw.js');
+  const ch16 = cdp.findChannel('contextMenu');
+  assert.ok(ch16, 'CHANNEL_REGISTRY must expose contextMenu channel');
+  const ch16On = ch16.build({ contextMenu: true });
+  const ch16Off = ch16.build({ contextMenu: false });
+  assert.ok(ch16On.includes('__agPrismContextMenu'), 'Ch16 bundle must include context-menu-btw.js when enabled');
+  assert.equal(ch16Off, '', 'Ch16 bundle must be 0B when contextMenu:false');
 
   // Execute REMOVE_EXPRESSION in lightweight VM sandbox and verify __agPrismContextMenu + DOM nodes are cleaned up
   let destroyCalled = 0;

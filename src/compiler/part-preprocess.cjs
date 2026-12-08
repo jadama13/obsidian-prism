@@ -21,39 +21,23 @@ const {
   minifyEmbeddedCssTemplate,
 } = require('./js-serializer.cjs');
 
-// 按需独立通道模块（不打入 Channel 1 主包以严控体积 < 390 KB，仍纳入 SYNC_ROOT_FILES 随安装包/热更新同步）
+// 按需独立通道模块（不打入 Channel 1 主包以严控体积，仍纳入 SYNC_ROOT_FILES 随安装包/热更新同步）
 const DEFERRED_ROOT_MODULES = [
-  'i18n-locales.js',
-  'crystal-prism-core.js',
   'dual-mascot-rig.js',
-  'settings-panel.js',
-  'usage-core.js',
-  'home-studio-panel.js',
-  'vial-core.js',
-  'pulse-vial-bridge.js',
-  'host-workbench-enhancer.js',
   'context-menu-btw.js',
 ];
 
 const RUNTIME_PARTS = [
   'src/runtime/dom-bus.js',
   'src/runtime/reduced-motion-guard.js',
-  'src/runtime/font-customizer.js',
-  'src/runtime/titlebar-overlay.js',
-  'src/runtime/holiday-snow-enhancer.js',
-  'src/runtime/ripple-worker.js',
-  'src/runtime/strict-input-focus.js',
   'src/runtime/battery-power-guard.js',
-  'i18n-core.js',
-  'animated-icons.js',
+  'src/runtime/ripple-worker.js',
   'motion-engine.js',
   'ripple-core.js',
   'conv-aura.js',
-  'smooth-caret.js',
   'home-ripple-host.js',
-  'model-glyph-crystal.js',
   'stream-choreography.js',
-  'prism-rim-canvas.js',
+  'src/runtime/mini-settings.js',
   'ui-runtime.js',
 ];
 
@@ -65,9 +49,8 @@ const BASE_SYNC_ROOT_FILES = Object.freeze([
   'plugin.json',
   'package.json',
   'README.md',
-  'README.en.md',
-  'CHANGELOG.md',
   'LICENSE',
+  'NOTICE',
   'THIRD_PARTY_NOTICES.md',
   'config.example.json',
   'cdp.js',
@@ -75,7 +58,6 @@ const BASE_SYNC_ROOT_FILES = Object.freeze([
   'remove.js',
   'style.css',
   'tools/install-plugin.cjs',
-  'workbench/app.js',
   ...DEFERRED_ROOT_MODULES,
   ...RUNTIME_PARTS.filter((p) => !p.includes('/')),
 ]);

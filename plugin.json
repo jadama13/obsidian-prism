@@ -1,7 +1,8 @@
 {
-  "name": "obsidian-prism",
-  "displayName": "Obsidian Prism",
-  "description": "Optical UI & Motion Suite for Antigravity — unified 4-tier spring choreography, daylight crystal themes, 512K telemetry vial, and effort slider.",
-  "version": "1.0.9-beta.10",
+  "name": "agy-powertools-mods-prism-motion",
+  "displayName": "Prism Pet & Motion",
+  "description": "Lightweight personal Antigravity companion mod — pixel mascots with bond codex, conversation spring & ink-stream motion, reactive WebGL2 aura & ripple, starfield reasoning effort slider, and /btw context menu. Zero surface material overrides; Powertools-compatible.",
+  "version": "1.0.0",
+  "author": "jadama13 (based on RMvdesi/obsidian-prism)",
   "logo": "assets/logo.svg"
 }

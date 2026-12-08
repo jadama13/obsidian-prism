@@ -15,7 +15,7 @@
   const SIDE = SA + ',' + SB;
   const SIDE_IN = SA + ' ' + CE + ',' + SB + ' ' + CE;
   const EDIT = BOX + ',' + CE + ',input,textarea,select,[role="textbox"],.monaco-editor,.cm-editor';
-  const EXCL = EDIT + ',a[href],button,[role="button"],aside,[data-testid="conversation-row-sidebar"],[data-testid="diff-line-count"],[data-ag-diff-chip="1"],' + SIDE + ',[role="dialog"],[role="menu"],.ag-cs-ctx-menu,.ag-cs-diff-ctx-menu,.ag-omni-menu,#ag-prism-settings-sec,#ag-cs-settings-sec,.ces-set,.agy-overlay,[data-ag-zh-widget],.ag-zh-widget,#ag-zh-panel,[data-testid="host-i18n-widget"],img,video,audio,canvas,iframe,.agy-selection-pill';
+  const EXCL = EDIT + ',a[href],[data-uri^="file://"],button,[role="button"],aside,[data-testid="conversation-row-sidebar"],.pt-run-item,[data-agy-powertools-root],[data-agy-ext-root],[data-agy-management-page],[data-testid="diff-line-count"],[data-ag-diff-chip="1"],' + SIDE + ',[role="dialog"],[role="menu"],.ag-cs-ctx-menu,.ag-cs-diff-ctx-menu,.ag-omni-menu,.ag-pm-root,.ag-pm-pop,.ag-pm-trigger,#ag-prism-settings-sec,#ag-cs-settings-sec,.ces-set,.agy-overlay,[data-ag-zh-widget],.ag-zh-widget,#ag-zh-panel,[data-testid="host-i18n-widget"],img,video,audio,canvas,iframe,.agy-selection-pill';
   const SLASH = '[id^="typeahead-item-"][role="option"],[role="listbox"] [role="option"],[data-testid="slash-command-menu"] [role="option"]';
   const SEND = '[data-testid="input-send-button"],[data-testid="send-button"],' + BOX + ' button[type="submit"]';
   const PO_ID = 'ag-prism-overlay-portal';
@@ -518,7 +518,7 @@
     const toggleCtx = (on) => {
       if (bound === on || (on && (destroyed || !doc))) return;
       bound = on;
-      doc?.[on ? 'addEventListener' : 'removeEventListener']?.('contextmenu', onCtx, true);
+      doc?.[on ? 'addEventListener' : 'removeEventListener']?.('contextmenu', onCtx, false);
     };
 
     const isOpen = () => !!(menuEl && menuEl.isConnected !== false);
