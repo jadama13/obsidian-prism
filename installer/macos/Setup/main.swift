@@ -365,7 +365,11 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                     self.statusHeadline.textColor = Self.srgb(185, 28, 28)
                     self.statusDetail.stringValue = error.localizedDescription
                     self.appendLog("[ERR] \(error.localizedDescription)")
-                    self.setButtonsEnabled(true)
+                    let hasDir = FileManager.default.fileExists(atPath: self.activePluginDir)
+                    self.installBtn.isEnabled = true
+                    self.uninstallBtn.isEnabled = hasDir
+                    self.openDirBtn.isEnabled = hasDir
+                    self.closeBtn.isEnabled = true
                 }
             }
         }
