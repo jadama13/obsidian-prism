@@ -20,10 +20,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -44,13 +44,13 @@ jobs:
   build-macos:
     name: Build & Verify macOS Universal App (.app & .dmg)
     needs: gates
-    runs-on: macos-15
+    runs-on: macos-26-intel
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -114,13 +114,13 @@ jobs:
         run: ditto -c -k --sequesterRsrc --keepParent "dist/Prism Pet & Motion.app" "dist/Prism-Pet-Motion-macOS-universal-app.zip"
 
       - name: Upload macOS DMG artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Prism-Pet-Motion-macOS-universal-dmg
           path: dist/Prism-Pet-Motion-macOS-universal.dmg
 
       - name: Upload macOS App ZIP artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Prism-Pet-Motion-macOS-universal-app
           path: dist/Prism-Pet-Motion-macOS-universal-app.zip
