@@ -156,7 +156,17 @@ export class PrismDaemon {
 
   async _attachTarget(target, cfg) {
     if (this._sessions.has(target.id)) return;
-    const session = new this._cdp.CdpSession(target.webSocketDebuggerUrl);
+    let session;
+    try {
+      session = await this._cdp.CdpSession.connect(target.webSocketDebuggerUrl, 4000);
+    } catch (err) {
+      this.log(`[attach] Connect failed (${target.id}): ${sanitizeSecretText(err?.message || err)}`);
+      return;
+    }
+    if (!this._running || this._sessions.has(target.id)) {
+      session.close();
+      return;
+    }
     const entry = {
       id: target.id,
       url: target.url || '',
@@ -174,11 +184,13 @@ export class PrismDaemon {
     };
     this._sessions.set(target.id, entry);
 
-    session.onClose(() => {
-      this._sessions.delete(target.id);
-    });
+    session.onClose = () => {
+      if (this._sessions.get(target.id) === entry) {
+        this._sessions.delete(target.id);
+      }
+    };
 
-    session.onEvent('Runtime.executionContextCreated', (p) => {
+    session.on('Runtime.executionContextCreated', (p) => {
       const ctx = p?.context;
       if (!ctx || typeof ctx.id !== 'number') return;
       entry.contextFrames.set(ctx.id, {
@@ -188,25 +200,24 @@ export class PrismDaemon {
         docGen: entry.documentGen,
       });
     });
-    session.onEvent('Runtime.executionContextDestroyed', (p) => {
+    session.on('Runtime.executionContextDestroyed', (p) => {
       if (typeof p?.executionContextId === 'number') entry.contextFrames.delete(p.executionContextId);
     });
-    session.onEvent('Runtime.executionContextsCleared', () => {
+    session.on('Runtime.executionContextsCleared', () => {
       entry.contextFrames.clear();
       entry.documentGen += 1;
     });
-    session.onEvent('Page.frameNavigated', (p) => {
+    session.on('Page.frameNavigated', (p) => {
       if (p?.frame && !p.frame.parentId) {
         entry.mainFrameId = p.frame.id || entry.mainFrameId;
         entry.documentGen += 1;
       }
     });
-    session.onEvent('Runtime.bindingCalled', (params) => {
+    session.on('Runtime.bindingCalled', (params) => {
       void this.rpcDispatcher.handleBindingCalled(entry, params).catch(() => {});
     });
 
     try {
-      await session.connect();
       await session.send('Page.enable');
       await session.send('Runtime.enable');
       const ft = await session.send('Page.getFrameTree').catch(() => null);
@@ -229,13 +240,17 @@ export class PrismDaemon {
       await this._syncChannelsOnEntry(entry, cfg);
       this.log(`[attach] Injected Ch1 + channels into ${this._cdp.redactSensitiveUrl(target.url || target.id)}`);
     } catch (err) {
-      this._sessions.delete(target.id);
+      if (this._sessions.get(target.id) === entry) {
+        this._sessions.delete(target.id);
+      }
       session.close();
       this.log(`[attach] Failed (${target.id}): ${sanitizeSecretText(err?.message || err)}`);
     }
   }
 
   async broadcastConfigAndChannels(cfg) {
+    this._configTracker.recordSelfWrite(cfg);
+    this._compileCore(cfg);
     const refreshExpr = this._cdp.buildConfigRefreshExpression(cfg);
     for (const entry of this._sessions.values()) {
       if (entry.session.closed || entry.fsmState === ENTRY_FSM_STATES.IGNORED) continue;
@@ -255,15 +270,15 @@ export class PrismDaemon {
       const port = discoverActivePort(this._overridePort, this._portFile);
       if (!port) {
         this.hostFsmState = HOST_FSM_STATES.MISSING_CDP;
-        await this.relaunchGuard.checkNoPortAndPrompt?.();
+        await this.relaunchGuard.handleMissingCdpPort?.();
         return;
       }
-      this.relaunchGuard.noteActiveCdpPort?.(port);
+      this.relaunchGuard._noPortSinceMs = 0;
+      this.relaunchGuard._hasActiveCdpPort = true;
       this.hostFsmState = HOST_FSM_STATES.ATTACHED;
 
       const cfg = this._cdp.readConfig();
-      const fp = computeConfigFingerprint(cfg);
-      const changed = this._configTracker.checkAndUpdate(fp);
+      const { changed } = this._configTracker.checkExternalChange(cfg);
       if (!this._injectExpr || changed) {
         this._compileCore(cfg);
       }
@@ -291,6 +306,8 @@ export class PrismDaemon {
           }
         }
       }
+    } catch (err) {
+      this.log(`[!] tick error: ${sanitizeSecretText(err?.message || err)}`);
     } finally {
       this._busy = false;
     }
@@ -310,14 +327,14 @@ export class PrismDaemon {
     if (this._running) return;
     this._running = true;
     this.pidLock.claimOwnership();
+    this.log(`[boot] Prism Pet & Motion daemon started (pid=${process.pid})`);
     if (this.relaunchGuard.isPowertoolsDeferActive()) {
       this.log('[coexist] Detected agy-powertools — passive CDP attach mode active (relaunch prompt & shortcut sync deferred)');
     }
-    await this.tick();
     this._timer = setInterval(() => {
       void this.tick();
     }, this._pollIntervalMs);
-    if (this._timer.unref) this._timer.unref();
+    await this.tick();
   }
 
   async stop(runRemove = false) {
@@ -341,9 +358,7 @@ export async function runDaemonCli(argv = process.argv) {
     pollIntervalMs: args.pollIntervalMs || 2500,
     silent: Boolean(args.silent),
   });
-  registerDaemonShutdownSignals(() => {
-    void daemon.stop(false).finally(() => process.exit(0));
-  });
+  registerDaemonShutdownSignals(daemon);
   await daemon.start();
   return daemon;
 }

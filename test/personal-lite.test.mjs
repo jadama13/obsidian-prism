@@ -6,6 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { generateInfoPlist, stageAppPayload, SWIFT_SOURCES } from '../scripts/build-macos.mjs';
 import { RelaunchGuard } from '../src/daemon/relaunch-guard.mjs';
@@ -563,6 +566,165 @@ test('5. macOS native .app Info.plist (0 icon/launcher gen), Swift GUI sources, 
     assert.equal(fs.existsSync(targetDir), false, 'Companion plugin directory must be removed on uninstall');
     assert.equal(fs.readFileSync(path.join(ptDir, 'marker.txt'), 'utf8'), 'POWERTOOLS-UNTOUCHED\n', 'agy-powertools must remain 100% untouched');
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+function encodeWsTextFrame(str) {
+  const payload = Buffer.from(str, 'utf8');
+  if (payload.length < 126) {
+    return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
+  }
+  if (payload.length < 65536) {
+    const hdr = Buffer.alloc(4);
+    hdr[0] = 0x81;
+    hdr[1] = 126;
+    hdr.writeUInt16BE(payload.length, 2);
+    return Buffer.concat([hdr, payload]);
+  }
+  const hdr = Buffer.alloc(10);
+  hdr[0] = 0x81;
+  hdr[1] = 127;
+  hdr.writeBigUInt64BE(BigInt(payload.length), 2);
+  return Buffer.concat([hdr, payload]);
+}
+
+function decodeWsFrames(buf, onMessage) {
+  let offset = 0;
+  while (offset + 2 <= buf.length) {
+    const b0 = buf[offset];
+    const b1 = buf[offset + 1];
+    const opcode = b0 & 0x0f;
+    const masked = (b1 & 0x80) !== 0;
+    let len = b1 & 0x7f;
+    let pos = offset + 2;
+    if (len === 126) {
+      if (pos + 2 > buf.length) break;
+      len = buf.readUInt16BE(pos);
+      pos += 2;
+    } else if (len === 127) {
+      if (pos + 8 > buf.length) break;
+      len = Number(buf.readBigUInt64BE(pos));
+      pos += 8;
+    }
+    const maskLen = masked ? 4 : 0;
+    if (pos + maskLen + len > buf.length) break;
+    let payload = Buffer.from(buf.subarray(pos + maskLen, pos + maskLen + len));
+    if (masked) {
+      const mask = buf.subarray(pos, pos + 4);
+      for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i & 3];
+    }
+    offset = pos + maskLen + len;
+    if (opcode === 0x1) onMessage(payload.toString('utf8'));
+  }
+  return buf.subarray(offset);
+}
+
+test('6. Real sidecars/daemon/main.mjs stays alive, connects via CdpSession.connect, injects Ch1 + channels over WebSocket, and exits cleanly on SIGTERM', async () => {
+  const methodsSeen = [];
+  let evalCount = 0;
+  let newDocCount = 0;
+  let port = 0;
+  const sockets = new Set();
+
+  const server = http.createServer((req, res) => {
+    if (req.url === '/json/list') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify([
+          {
+            id: 'page-antigravity-1',
+            type: 'page',
+            title: 'Antigravity',
+            url: 'vscode-file://vscode-app/index.html',
+            webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/page/page-antigravity-1`,
+          },
+        ])
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  server.on('upgrade', (req, socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    const key = req.headers['sec-websocket-key'];
+    const accept = crypto.createHash('sha1').update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+        'Upgrade: websocket\r\n' +
+        'Connection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+    );
+    let pending = Buffer.alloc(0);
+    socket.on('data', (chunk) => {
+      pending = decodeWsFrames(Buffer.concat([pending, chunk]), (raw) => {
+        const msg = JSON.parse(raw);
+        methodsSeen.push(msg.method);
+        let result = {};
+        if (msg.method === 'Page.getFrameTree') {
+          result = { frameTree: { frame: { id: 'main-frame-1' } } };
+        } else if (msg.method === 'Runtime.evaluate') {
+          evalCount += 1;
+          result = { result: { type: 'object', value: { ok: true, status: 'injected' } } };
+        } else if (msg.method === 'Page.addScriptToEvaluateOnNewDocument') {
+          newDocCount += 1;
+          result = { identifier: `script-${newDocCount}` };
+        }
+        socket.write(encodeWsTextFrame(JSON.stringify({ id: msg.id, result })));
+      });
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  port = server.address().port;
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-daemon-e2e-'));
+  const staged = stageAppPayload({ rootDir: ROOT, payloadDir: path.join(tmpDir, 'payload'), version: '1.0.0' });
+  const daemonRoot = staged.nativeDir;
+
+  let child = null;
+  let exitedEarly = false;
+  try {
+    child = spawn(process.execPath, [path.join(daemonRoot, 'sidecars/daemon/main.mjs'), '--root', daemonRoot, '--port', String(port)], {
+      cwd: daemonRoot,
+      env: { ...process.env, NODE_ENV: 'production', NODE_TEST_CONTEXT: '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.once('exit', () => { exitedEarly = true; });
+
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && newDocCount < 5 && !exitedEarly) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    assert.equal(exitedEarly, false, 'Daemon must stay alive and not exit immediately');
+    assert.equal(fs.existsSync(path.join(daemonRoot, '.daemon.pid')), true, 'Daemon must write .daemon.pid lock');
+    assert.ok(methodsSeen.includes('Page.enable'), 'Daemon must enable Page domain');
+    assert.ok(methodsSeen.includes('Runtime.enable'), 'Daemon must enable Runtime domain');
+    assert.ok(methodsSeen.includes('Runtime.addBinding'), 'Daemon must bind setting RPC');
+    assert.ok(evalCount >= 5, `Daemon must evaluate Ch1 + 4 enabled channels (got ${evalCount})`);
+    assert.ok(newDocCount >= 5, `Daemon must register Ch1 + 4 on-new-document scripts (got ${newDocCount})`);
+
+    // SIGTERM must cleanly shut down and release .daemon.pid
+    const exitPromise = new Promise((resolve) => child.once('exit', (code, sig) => resolve({ code, sig })));
+    child.kill('SIGTERM');
+    const exitRes = await Promise.race([
+      exitPromise,
+      new Promise((_, rej) => setTimeout(() => rej(new Error('Daemon did not exit on SIGTERM')), 4000)),
+    ]);
+    assert.equal(exitRes.code, 0, 'Daemon must exit cleanly with code 0 on SIGTERM');
+    assert.equal(fs.existsSync(path.join(daemonRoot, '.daemon.pid')), false, 'Daemon must remove .daemon.pid on clean SIGTERM shutdown');
+  } finally {
+    if (child && !child.killed) {
+      try { child.kill('SIGKILL'); } catch {}
+    }
+    for (const s of sockets) {
+      try { s.destroy(); } catch {}
+    }
+    await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

@@ -104,7 +104,7 @@ function matchesExpectedDaemonSignature(imageName, commandLine = '', opts = null
   }
   if (/(?:antigravity|electron|agy)(?:\.exe|\b)/.test(img)) {
     if (!cmd) return false;
-    const hasPrismOwner = /(?:obsidian-prism|antigravity-prism|agy-claude-style)/.test(cmd);
+    const hasPrismOwner = /(?:obsidian-prism|antigravity-prism|agy-claude-style|agy-powertools-mods-prism-motion|prism-motion)/.test(cmd);
     const hasDaemonEntry = /(?:sidecars\/daemon\/main\.mjs|\/daemon\/main\.mjs|\/watch\.js)\b/.test(cmd);
     if (hasPrismOwner && hasDaemonEntry) return true;
     // 宿主以插件子目录为 cwd 拉起 Sidecar 时命令行为 `Antigravity --import=.../sidecar_sdk/register_loader.js main.mjs`

@@ -321,6 +321,17 @@ final class InstallerAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                 if !runtimeLabel.isEmpty {
                     self.appendLog(InstallerI18n.tr("检测到运行时: \(runtimeLabel)", "Detected runtime: \(runtimeLabel)"))
                 }
+                if daemonAlive, let pid = st["daemonPid"]?.intValue {
+                    self.appendLog(InstallerI18n.tr("后台守护运行中 (PID \(pid))", "Background daemon running (PID \(pid))"))
+                }
+                if let port = st["cdpPort"]?.intValue {
+                    self.appendLog(InstallerI18n.tr("检测到 Antigravity CDP 端口: \(port)", "Detected Antigravity CDP port: \(port)"))
+                } else if st["antigravityRunning"]?.boolValue == true {
+                    self.appendLog(InstallerI18n.tr(
+                        "[!] Antigravity 正在运行但未找到 DevToolsActivePort（需带 --remote-debugging-port=0 启动）",
+                        "[!] Antigravity is running without DevToolsActivePort (--remote-debugging-port=0 required)"
+                    ))
+                }
                 if powertools {
                     self.appendLog(InstallerI18n.tr(
                         "检测到 agy-powertools：将保持被动 CDP 共存模式，不触碰 Powertools 目录",

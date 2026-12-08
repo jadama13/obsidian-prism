@@ -165,6 +165,8 @@ enum InstallerCore {
         let plistPath = RuntimeLocator.getLaunchAgentPath()
         let fm = FileManager.default
         guard fm.fileExists(atPath: plistPath) else { return false }
+        let uid = getuid()
+        _ = RuntimeLocator.runProcessSync(executable: "/bin/launchctl", arguments: ["bootout", "gui/\(uid)", plistPath])
         _ = RuntimeLocator.runProcessSync(executable: "/bin/launchctl", arguments: ["unload", plistPath])
         if removePlist && !RuntimeLocator.isSymbolicLink(plistPath) {
             try? fm.removeItem(atPath: plistPath)
@@ -181,8 +183,13 @@ enum InstallerCore {
             throw InstallerError("Failed to encode LaunchAgent plist")
         }
         try RuntimeLocator.atomicWriteNoFollow(data: data, toFile: plistPath, mode: mode_t(0o644))
+        let uid = getuid()
+        _ = RuntimeLocator.runProcessSync(executable: "/bin/launchctl", arguments: ["bootout", "gui/\(uid)", plistPath])
         _ = RuntimeLocator.runProcessSync(executable: "/bin/launchctl", arguments: ["unload", plistPath])
-        _ = RuntimeLocator.runProcessSync(executable: "/bin/launchctl", arguments: ["load", "-w", plistPath])
+        let bootRes = RuntimeLocator.runProcessSync(executable: "/bin/launchctl", arguments: ["bootstrap", "gui/\(uid)", plistPath])
+        if bootRes.code != 0 {
+            _ = RuntimeLocator.runProcessSync(executable: "/bin/launchctl", arguments: ["load", "-w", plistPath])
+        }
         return plistPath
     }
 
@@ -396,10 +403,12 @@ enum InstallerCore {
             if !opts.noNativeDaemon {
                 report(90, InstallerI18n.tr("正在启动后台守护进程 (\(rt.label))...", "Starting background daemon (\(rt.label))..."))
                 res.daemonStarted = spawnDaemon(runtime: rt, pluginDir: pluginDir)
-                if !res.daemonStarted {
+                if res.daemonStarted, let pid = RuntimeLocator.readDaemonPid(pluginDir: pluginDir) {
+                    report(95, InstallerI18n.tr("后台守护已运行 (PID \(pid))", "Background daemon running (PID \(pid))"))
+                } else if !res.daemonStarted {
                     res.warnings.append(InstallerI18n.tr(
-                        "后台守护进程尚未确认存活，可稍后打开 Antigravity 观察状态",
-                        "Background daemon liveness could not be confirmed yet"
+                        "后台守护进程尚未确认存活，可查看 \(pluginDir)/daemon.err.log",
+                        "Background daemon liveness could not be confirmed; check \(pluginDir)/daemon.err.log"
                     ))
                 }
             }
@@ -407,6 +416,18 @@ enum InstallerCore {
             res.warnings.append(InstallerI18n.tr(
                 "未检测到 Node.js >= 22 或 Antigravity.app 运行时，安装文件已就绪，请先安装 Node.js 或 Antigravity",
                 "Neither Node.js >= 22 nor Antigravity.app runtime was found; files deployed, install Node.js or Antigravity to run daemon"
+            ))
+        }
+
+        if let port = res.cdpPort {
+            report(97, InstallerI18n.tr(
+                "检测到 Antigravity CDP 端口: \(port)（几秒内将自动注入当前窗口）",
+                "Detected Antigravity CDP port: \(port) (injecting into active window automatically)"
+            ))
+        } else if ag.isRunning {
+            res.warnings.append(InstallerI18n.tr(
+                "检测到 Antigravity 正在运行但未开启调试端口（DevToolsActivePort 不存在），请通过 agy-powertools 或 --remote-debugging-port=0 重启 Antigravity 后生效",
+                "Antigravity is running without DevToolsActivePort; relaunch via agy-powertools or --remote-debugging-port=0 to activate"
             ))
         }
 
