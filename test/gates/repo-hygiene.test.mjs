@@ -136,7 +136,8 @@ test('Phase 1 directory hygiene: community docs live in .github/, ADRs in docs/a
     'THIRD_PARTY_NOTICES.md',
     ...ADR_FILES,
     'scripts/run-tests.mjs',
-    'scripts/build-portable-zip.mjs',
+    'scripts/build-macos.mjs',
+    'installer/macos/Setup/main.swift',
     'test/helpers/mini-dom.mjs',
   ]) {
     assert.ok(fs.existsSync(path.join(ROOT, rel)), `Expected core file to exist: ${rel}`);
@@ -198,7 +199,7 @@ test('Phase 1 test naming ratchet & package.json fast/gates/portable scripts + s
     'package.json must expose test:gates'
   );
   assert.ok(typeof pkg.scripts['test:fast'] === 'string' && pkg.scripts['test:fast'].includes('run-tests.mjs'), 'package.json must expose test:fast');
-  assert.ok(typeof pkg.scripts['build:portable'] === 'string' && pkg.scripts['build:portable'].includes('build-portable-zip.mjs'), 'package.json must expose build:portable');
+  assert.ok(typeof pkg.scripts['build:macos'] === 'string' && pkg.scripts['build:macos'].includes('build-macos.mjs'), 'package.json must expose build:macos');
   assert.ok(pkg.scripts.test.includes('test/gates/'), 'npm test must include test/gates/*.test.mjs');
 
   for (const gateFile of [

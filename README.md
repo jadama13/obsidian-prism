@@ -30,21 +30,22 @@
 - 所有自建 DOM 根节点均标记 `translate="no"`，不被 Powertools `native-i18n.js` 误译。
 - 零「界面材质」/背景/磨砂覆写，纯继承宿主与 Powertools 原生 CSS 主题变量。
 
-## macOS 安装与使用（需 Node.js >= 22）
+## macOS 应用安装与卸载
 
-### 方式 A：使用便携安装包 `.zip`
-解压 `agy-powertools-mods-prism-motion-v1.0.0-macos.zip` 后：
-- **安装**：双击 `Install.command`（或在终端运行 `./install.sh`）
-- **自检**：双击 `Status.command`（或运行 `./status.sh`）
-- **卸载**：双击 `Uninstall.command`（或运行 `./uninstall.sh`）
+### 方式 A：使用原生 macOS 应用（推荐，点开即装/即卸）
+下载或构建 `Prism-Pet-Motion-macOS-universal.dmg`（Universal：同时支持 Apple Silicon 与 Intel）：
+1. 双击打开 `.dmg`，直接双击 `Prism Pet & Motion.app`（或拖入 `/Applications` 后打开）。
+2. 在图形界面中直接点击：
+   - **立即安装 / 重新安装**：部署至 `~/.gemini/config/plugins/agy-powertools-mods-prism-motion`（升级保留你的 `config.json`）、配置 `LaunchAgent` 并启动后台守护；自动识别系统 `Node.js >= 22` 或复用 `Antigravity.app` 内置运行时。
+   - **卸载并恢复原版**：清理当前窗口注入、停止后台守护、移除 `LaunchAgent` 与伴生插件目录，不触碰 `agy-powertools`。
+   - **打开配置目录**：在 Finder 中直接打开插件配置目录。
 
-> 若浏览器下载触发 macOS 隔离提示，在解压目录执行一次 `xattr -dr com.apple.quarantine .` 后即可直接双击。
+> 若浏览器下载触发 macOS 未公证隔离提示，在终端执行一次 `xattr -cr "/Applications/Prism Pet & Motion.app"`（或右键 → 打开）即可。
 
-### 方式 B：从源码目录安装 / 开发热重载
+### 方式 B：本地构建 macOS 应用 / 源码开发
 ```bash
-npm run install:plugin   # 部署到本地插件目录并启动后台守护进程
-npm run status:plugin    # 检查状态与 Powertools 共存模式
+npm run build:macos      # 在 macOS 上编译 Universal .app 与 .dmg（不生成自定义图标与额外启动器）
 npm run watch            # 开发期实时热重载
 npm run remove           # 从当前窗口移除注入并停止守护进程
-npm run build:portable   # 重新打包 macOS 便携安装 .zip
+npm run test:gates       # 运行架构与安全门禁测试
 ```

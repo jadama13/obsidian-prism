@@ -6,9 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { buildPortableZip } from '../scripts/build-portable-zip.mjs';
+import { generateInfoPlist, stageAppPayload, SWIFT_SOURCES } from '../scripts/build-macos.mjs';
 import { RelaunchGuard } from '../src/daemon/relaunch-guard.mjs';
 
 const require = createRequire(import.meta.url);
@@ -484,30 +483,32 @@ test('4. Full 4-channel compilation + VM syntax/teardown smoke test', () => {
   }
 });
 
-test('5. macOS portable ZIP build, unzip POSIX 0755 verification, and sandbox install/reinstall/status/uninstall E2E with agy-powertools present', () => {
+test('5. macOS native .app Info.plist (0 icon/launcher gen), Swift GUI sources, payload staging & sandbox install/reinstall/status/uninstall E2E with agy-powertools present', () => {
+  // Verify Info.plist metadata & absence of CFBundleIconFile
+  const plist = generateInfoPlist('1.0.0');
+  assert.ok(plist.includes('<string>Prism Pet &amp; Motion</string>'), 'Info.plist must XML-escape display name');
+  assert.ok(plist.includes('<string>io.github.jadama13.prism-pet-motion</string>'), 'Info.plist must set bundle identifier');
+  assert.equal(plist.includes('CFBundleIconFile'), false, 'Info.plist must not declare a generated AppIcon');
+
+  // Verify all Swift installer sources exist and expose direct Install/Uninstall without launcher creation
+  for (const rel of SWIFT_SOURCES) {
+    assert.equal(fs.existsSync(path.join(ROOT, rel)), true, `Missing Swift source: ${rel}`);
+  }
+  const setupGuiSrc = fs.readFileSync(path.join(ROOT, 'installer/macos/Setup/main.swift'), 'utf8');
+  assert.ok(setupGuiSrc.includes('handleInstallClick') && setupGuiSrc.includes('handleUninstallClick'));
+  assert.equal(/Antigravity Prism\.app|launcherCheckbox|AppIcon\.icns/i.test(setupGuiSrc), false);
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-macos-e2e-'));
   try {
-    const zipPath = path.join(tmpDir, 'test-macos.zip');
-    const packRes = buildPortableZip({ rootDir: ROOT, outPath: zipPath });
-    assert.equal(packRes.ok, true);
-    assert.ok(packRes.bytes > 50000, 'Portable ZIP should contain full plugin payload');
-    assert.ok(packRes.entryCount >= 50, 'Portable ZIP should contain scripts + managed runtime files');
-
-    const unzipDir = path.join(tmpDir, 'unpacked');
-    fs.mkdirSync(unzipDir, { recursive: true });
-    execFileSync('unzip', ['-q', zipPath, '-d', unzipDir], { stdio: 'pipe' });
-
-    const rootEntries = fs.readdirSync(unzipDir);
-    assert.equal(rootEntries.length, 1);
-    const extractedRoot = path.join(unzipDir, rootEntries[0]);
-
-    // Verify all 6 macOS double-click .command & .sh scripts exist and have 0755 executable bits
-    for (const scriptName of ['Install.command', 'Uninstall.command', 'Status.command', 'install.sh', 'uninstall.sh', 'status.sh']) {
-      const p = path.join(extractedRoot, scriptName);
-      assert.equal(fs.existsSync(p), true, `Missing ${scriptName} in unpacked ZIP`);
-      const mode = fs.statSync(p).mode & 0o777;
-      assert.equal((mode & 0o111) !== 0, true, `${scriptName} must be POSIX executable (got 0o${mode.toString(8)})`);
-    }
+    const payloadDir = path.join(tmpDir, 'Resources', 'payload');
+    const stageRes = stageAppPayload({ rootDir: ROOT, payloadDir, version: '1.0.0' });
+    assert.ok(stageRes.pluginFileCount >= 40, 'Staged .app payload should contain full managed runtime files');
+    const stagedPluginSrc = stageRes.nativeDir;
+    assert.equal(fs.existsSync(path.join(stagedPluginSrc, 'plugin.json')), true);
+    assert.equal(fs.existsSync(path.join(stagedPluginSrc, 'install-manifest.json')), true);
+    assert.equal(fs.existsSync(path.join(stagedPluginSrc, 'sidecars/daemon/main.mjs')), true);
+    const daemonMode = fs.statSync(path.join(stagedPluginSrc, 'sidecars/daemon/main.mjs')).mode & 0o777;
+    assert.equal((daemonMode & 0o111) !== 0, true, 'Staged sidecars/daemon/main.mjs must be POSIX executable');
 
     // Simulate user HOME with agy-powertools already installed
     const fakeHome = path.join(tmpDir, 'home');
@@ -515,12 +516,11 @@ test('5. macOS portable ZIP build, unzip POSIX 0755 verification, and sandbox in
     fs.mkdirSync(ptDir, { recursive: true });
     fs.writeFileSync(path.join(ptDir, 'marker.txt'), 'POWERTOOLS-UNTOUCHED\n', 'utf8');
 
-    const unpackedPluginSrc = path.join(extractedRoot, 'native-plugin');
     const targetDir = path.join(fakeHome, '.gemini', 'config', 'plugins', 'agy-powertools-mods-prism-motion');
 
-    // Fresh install
+    // Fresh install from staged .app payload
     const inst1 = installPluginMod.installPlugin({
-      sourceDir: unpackedPluginSrc,
+      sourceDir: stagedPluginSrc,
       homeDir: fakeHome,
       targetDir,
       startDaemon: false,
@@ -537,7 +537,7 @@ test('5. macOS portable ZIP build, unzip POSIX 0755 verification, and sandbox in
     const shaBefore = installManifest.computeFileSha256(cfgPath);
 
     const inst2 = installPluginMod.installPlugin({
-      sourceDir: unpackedPluginSrc,
+      sourceDir: stagedPluginSrc,
       homeDir: fakeHome,
       targetDir,
       startDaemon: false,

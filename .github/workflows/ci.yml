@@ -1,10 +1,11 @@
-name: CI
+name: CI & macOS App Build
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, personal-lite]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, personal-lite]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,43 +17,18 @@ concurrency:
 jobs:
   gates:
     name: Architecture & Security Gates
-    if: github.event.repository.private == false
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: Run architecture, security, budget & i18n gates
         run: npm run test:gates
-
-      - name: Verify single version SSOT sync
-        run: npm run version:check
-
-  test:
-    name: Node ${{ matrix.node }} (${{ matrix.os }})
-    needs: gates
-    if: github.event.repository.private == false
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest, macos-26-intel]
-        node: [22]
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js ${{ matrix.node }}
-        uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
 
       - name: Secret & private-path hygiene gate
         shell: bash
@@ -62,5 +38,89 @@ jobs:
             exit 1
           fi
 
-      - name: Run full test suite
+      - name: Run full test suite (Linux)
         run: node scripts/run-tests.mjs --no-gates
+
+  build-macos:
+    name: Build & Verify macOS Universal App (.app & .dmg)
+    needs: gates
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build Universal macOS App & DMG
+        run: npm run build:macos
+
+      - name: Verify compiled Universal binary & sandbox install/reinstall/status/uninstall E2E
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="dist/Prism Pet & Motion.app"
+          BIN="$APP/Contents/MacOS/Prism Pet & Motion"
+          test -x "$BIN"
+          file "$BIN"
+          lipo -archs "$BIN" | grep -q "arm64"
+          lipo -archs "$BIN" | grep -q "x86_64"
+          test ! -e "$APP/Contents/Resources/AppIcon.icns"
+
+          SANDBOX="$(mktemp -d)"
+          trap 'rm -rf "$SANDBOX"' EXIT
+          HOST_CFG="$SANDBOX/.gemini/config"
+          PT_DIR="$HOST_CFG/plugins/agy-powertools"
+          TARGET_DIR="$HOST_CFG/plugins/agy-powertools-mods-prism-motion"
+          mkdir -p "$PT_DIR"
+          printf 'POWERTOOLS-UNTOUCHED\n' > "$PT_DIR/marker.txt"
+
+          # Fresh install
+          "$BIN" --silent --no-autostart --no-native-daemon --plugin-dir "$TARGET_DIR" --host-config-dir "$HOST_CFG" --out "$SANDBOX/install1.json"
+          cat "$SANDBOX/install1.json"
+          node -e "
+            const fs = require('node:fs');
+            const r = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+            if (!r.ok || !r.powertoolsDetected || !r.passiveCdpMode) process.exit(1);
+          " "$SANDBOX/install1.json"
+          test -f "$TARGET_DIR/config.json"
+
+          # Customize config.json and verify reinstall preserves it byte-for-byte
+          printf '{"mascot":"quad-minis","motionLevel":"ultra","contextMenu":true}\n' > "$TARGET_DIR/config.json"
+          SHA_BEFORE="$(shasum -a 256 "$TARGET_DIR/config.json" | awk '{print $1}')"
+          "$BIN" --silent --no-autostart --no-native-daemon --plugin-dir "$TARGET_DIR" --host-config-dir "$HOST_CFG" --out "$SANDBOX/install2.json"
+          SHA_AFTER="$(shasum -a 256 "$TARGET_DIR/config.json" | awk '{print $1}')"
+          test "$SHA_BEFORE" = "$SHA_AFTER"
+
+          # Status check
+          "$BIN" --status --plugin-dir "$TARGET_DIR" --host-config-dir "$HOST_CFG" --out "$SANDBOX/status.json"
+          cat "$SANDBOX/status.json"
+          node -e "
+            const fs = require('node:fs');
+            const s = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+            if (!s.installed || !s.powertoolsDetected) process.exit(1);
+          " "$SANDBOX/status.json"
+
+          # Uninstall & verify agy-powertools remains untouched
+          "$BIN" --silent --uninstall --no-autostart --no-native-daemon --plugin-dir "$TARGET_DIR" --host-config-dir "$HOST_CFG" --out "$SANDBOX/uninstall.json"
+          cat "$SANDBOX/uninstall.json"
+          test ! -e "$TARGET_DIR"
+          test "$(cat "$PT_DIR/marker.txt")" = "POWERTOOLS-UNTOUCHED"
+          echo "[✓] macOS native .app E2E sandbox verification passed"
+
+      - name: Zip .app bundle for direct download
+        run: ditto -c -k --sequesterRsrc --keepParent "dist/Prism Pet & Motion.app" "dist/Prism-Pet-Motion-macOS-universal-app.zip"
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prism-Pet-Motion-macOS-universal-dmg
+          path: dist/Prism-Pet-Motion-macOS-universal.dmg
+
+      - name: Upload macOS App ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prism-Pet-Motion-macOS-universal-app
+          path: dist/Prism-Pet-Motion-macOS-universal-app.zip

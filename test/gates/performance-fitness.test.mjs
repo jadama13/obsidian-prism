@@ -799,9 +799,9 @@ test('Performance Fitness 6: packaging, sync, and teardown coverage of src/runti
   assert.ok(cdp.RUNTIME_PARTS.includes('src/runtime/ripple-worker.js'), 'RUNTIME_PARTS must include src/runtime/ripple-worker.js');
   assert.ok(cdp.REMOVE_EXPRESSION.includes('__agPrismRippleWorker') && cdp.REMOVE_EXPRESSION.includes('disposeAll'), 'REMOVE_EXPRESSION must dispose and delete __agPrismRippleWorker');
 
-  const { collectPluginFiles } = await import('../../scripts/build-portable-zip.mjs');
+  const { collectPluginFiles } = await import('../../scripts/build-macos.mjs');
   const entries = new Set(collectPluginFiles().map((e) => e.rel));
-  assert.ok(entries.has('src/runtime/ripple-worker.js'), 'macOS portable ZIP must auto-include src/runtime/ripple-worker.js');
+  assert.ok(entries.has('src/runtime/ripple-worker.js'), 'macOS .app payload must auto-include src/runtime/ripple-worker.js');
 
   const { copyUpdatedRuntimeFromRepo } = require(path.join(ROOT, 'src', 'platform', 'repo-sync.cjs'));
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prism-sync-rw-'));

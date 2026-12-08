@@ -31,6 +31,6 @@
     "install:plugin": "node tools/install-plugin.cjs --install",
     "uninstall:plugin": "node tools/install-plugin.cjs --uninstall",
     "status:plugin": "node tools/install-plugin.cjs --status",
-    "build:portable": "node scripts/build-portable-zip.mjs"
+    "build:macos": "node scripts/build-macos.mjs"
   }
 }
