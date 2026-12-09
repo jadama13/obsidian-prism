@@ -45,9 +45,9 @@ async function injectOnce({ portOverride = null, silent = false } = {}) {
   let injected = 0;
 
   for (const page of pages) {
-    const session = new CdpSession(page.webSocketDebuggerUrl);
+    let session = null;
     try {
-      await session.connect();
+      session = await CdpSession.connect(page.webSocketDebuggerUrl, 4000);
       await session.send('Runtime.enable');
       await session.send('Runtime.addBinding', { name: SETTING_BINDING }).catch(() => {});
       await session.send('Runtime.addBinding', { name: LEGACY_SETTING_BINDING }).catch(() => {});
@@ -59,7 +59,7 @@ async function injectOnce({ portOverride = null, silent = false } = {}) {
     } catch (err) {
       if (!silent) console.error(`[prism-motion] Inject failed for ${page.id}: ${err?.message || err}`);
     } finally {
-      session.close();
+      if (session) session.close();
     }
   }
   if (!silent) console.log(`[prism-motion] Injected into ${injected}/${pages.length} Antigravity window(s).`);
@@ -89,11 +89,16 @@ async function runWatch({ portOverride = null } = {}) {
     for (const page of pages) {
       let entry = sessions.get(page.id);
       if (!entry) {
-        const session = new CdpSession(page.webSocketDebuggerUrl);
+        let session;
+        try {
+          session = await CdpSession.connect(page.webSocketDebuggerUrl, 4000);
+        } catch {
+          continue;
+        }
         entry = { id: page.id, session };
         sessions.set(page.id, entry);
-        session.onClose(() => sessions.delete(page.id));
-        session.onEvent('Runtime.bindingCalled', async (params) => {
+        session.onClose = () => sessions.delete(page.id);
+        session.on('Runtime.bindingCalled', async (params) => {
           if (params?.name !== SETTING_BINDING && params?.name !== LEGACY_SETTING_BINDING) return;
           try {
             const parsed = JSON.parse(params.payload || '{}');
@@ -116,7 +121,6 @@ async function runWatch({ portOverride = null } = {}) {
           } catch {}
         });
         try {
-          await session.connect();
           await session.send('Page.enable');
           await session.send('Runtime.enable');
           await session.send('Runtime.addBinding', { name: SETTING_BINDING }).catch(() => {});

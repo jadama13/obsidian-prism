@@ -250,11 +250,13 @@ test('Law 7d: Every local http.createServer must explicitly bind to 127.0.0.1 / 
   assert.deepEqual(violations, [], `Local HTTP loopback binding violations:\n${violations.join('\n')}`);
 });
 
-test('Law 7e: macOS native .app packager (no icon/launcher gen), GPL-3.0 upstream notices, and security docs exist', () => {
+test('Law 7e: macOS native .app packager (static AppIcon.icns, 0 launcher gen), GPL-3.0 upstream notices, and security docs exist', () => {
   const packagerSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'build-macos.mjs'), 'utf8');
   assert.ok(packagerSrc.includes('codesign'), 'scripts/build-macos.mjs must ad-hoc codesign the .app bundle');
   assert.ok(packagerSrc.includes('0o755'), 'scripts/build-macos.mjs must set POSIX 0o755 executable bits');
-  assert.equal(/CFBundleIconFile|AppIcon\.icns|iconutil/i.test(packagerSrc), false, 'scripts/build-macos.mjs must not generate app icons');
+  assert.ok(packagerSrc.includes('AppIcon.icns') && packagerSrc.includes('CFBundleIconFile'), 'scripts/build-macos.mjs must bundle static assets/AppIcon.icns');
+  assert.equal(/iconutil/i.test(packagerSrc), false, 'scripts/build-macos.mjs must bundle static AppIcon.icns rather than invoking iconutil at build time');
+  assert.equal(fs.existsSync(path.join(ROOT, 'assets', 'AppIcon.icns')), true, 'assets/AppIcon.icns must exist');
   const setupSrc = fs.readFileSync(path.join(ROOT, 'installer', 'macos', 'Setup', 'main.swift'), 'utf8');
   assert.ok(setupSrc.includes('handleInstallClick') && setupSrc.includes('handleUninstallClick'), 'Setup/main.swift must expose direct Install and Uninstall GUI actions');
   assert.equal(/createLosslessLauncher|Antigravity Prism\.app/i.test(setupSrc), false, 'Setup/main.swift must not create extra launcher icons');

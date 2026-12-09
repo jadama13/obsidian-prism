@@ -40,15 +40,15 @@ async function removeFromOpenWindows({ portOverride = null, silent = false } = {
   const pages = (await listPages(port).catch(() => [])).filter((p) => isEligibleTarget(p));
   let removed = 0;
   for (const page of pages) {
-    const session = new CdpSession(page.webSocketDebuggerUrl);
+    let session = null;
     try {
-      await session.connect();
+      session = await CdpSession.connect(page.webSocketDebuggerUrl, 4000);
       await session.evaluate(REMOVE_EXPRESSION);
       removed += 1;
     } catch {
       // Best-effort cleanup across open pages
     } finally {
-      session.close();
+      if (session) session.close();
     }
   }
   if (!silent) console.log(`[prism-motion] Cleaned ${removed}/${pages.length} Antigravity window(s).`);
@@ -57,6 +57,9 @@ async function removeFromOpenWindows({ portOverride = null, silent = false } = {
 
 async function runRemove(opts = {}) {
   const daemonRes = stopLocalDaemon(opts.pidFile || PID_FILE);
+  if (daemonRes.stopped) {
+    await new Promise((r) => setTimeout(r, 250));
+  }
   const winRes = await removeFromOpenWindows(opts);
   return { ok: true, daemon: daemonRes, windows: winRes };
 }

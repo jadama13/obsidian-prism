@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tileBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="58%" stop-color="#FAFBFD"/>
+      <stop offset="100%" stop-color="#EEF1F6"/>
+    </linearGradient>
+    <linearGradient id="tileRim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#D7DCE6" stop-opacity="0.75"/>
+    </linearGradient>
+    <filter id="tileShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#0F172A" flood-opacity="0.16"/>
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#0F172A" flood-opacity="0.09"/>
+    </filter>
+    <radialGradient id="petShadow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#3B2E66" stop-opacity="0.18"/>
+      <stop offset="65%" stop-color="#3B2E66" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#3B2E66" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- macOS Big Sur / Sequoia white squircle tile -->
+  <g filter="url(#tileShadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#tileBg)"/>
+    <rect x="101.5" y="101.5" width="821" height="821" rx="184.5" ry="184.5" fill="none" stroke="url(#tileRim)" stroke-width="3"/>
+  </g>
+
+  <!-- Soft contact shadow under paws -->
+  <ellipse cx="484" cy="728" rx="210" ry="26" fill="url(#petShadow)"/>
+
+  <!-- Canonical Purple Gemini Pixel Cat (dual-mascot-rig.js CAT_PARTS + PALETTES.cat, 38px/cell) -->
+  <g shape-rendering="crispEdges">
+    <!-- Primary purple body, ears, legs & tail (#947fd6) -->
+    <g fill="#947FD6">
+      <!-- Ears: y=-1 (row 0), y=0 (row 1) -->
+      <rect x="256" y="303" width="38" height="38"/>
+      <rect x="674" y="303" width="38" height="38"/>
+      <rect x="256" y="341" width="76" height="38"/>
+      <rect x="636" y="341" width="76" height="38"/>
+      <!-- Main body: 12x7 (rows 2..8) -->
+      <rect x="256" y="379" width="456" height="266"/>
+      <!-- Four pixel legs: cols 1,3,8,10 (rows 9..10) -->
+      <rect x="294" y="645" width="38" height="76"/>
+      <rect x="370" y="645" width="38" height="76"/>
+      <rect x="560" y="645" width="38" height="76"/>
+      <rect x="636" y="645" width="38" height="76"/>
+      <!-- Tail body (rows 5..7, cols 12..13) -->
+      <rect x="750" y="493" width="38" height="76"/>
+      <rect x="712" y="569" width="76" height="38"/>
+    </g>
+    <!-- Tail tip accent shadow (#735eb5) -->
+    <rect x="750" y="455" width="38" height="38" fill="#735EB5"/>
+    <!-- 1x2 vertical dark eyes (#141413) -->
+    <g fill="#141413">
+      <rect x="332" y="455" width="38" height="76"/>
+      <rect x="598" y="455" width="38" height="76"/>
+    </g>
+  </g>
+</svg>

@@ -1,6 +1,34 @@
 // Chrome DevTools Protocol (CDP) WebSocket 会话与目标过滤传输层（零内部依赖）
 'use strict';
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+function readPort(customPortFile = null) {
+  if (process.env.AG_CDP_PORT) {
+    const p = parseInt(process.env.AG_CDP_PORT, 10);
+    if (Number.isInteger(p) && p > 0 && p <= 65535) return p;
+  }
+  const candidates = customPortFile
+    ? [customPortFile]
+    : process.platform === 'win32'
+      ? [path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Antigravity', 'DevToolsActivePort')]
+      : process.platform === 'darwin'
+        ? [path.join(os.homedir(), 'Library', 'Application Support', 'Antigravity', 'DevToolsActivePort')]
+        : [path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Antigravity', 'DevToolsActivePort')];
+  for (const file of candidates) {
+    try {
+      const st = fs.statSync(file);
+      if (!st.isFile() || st.size > 2048) continue;
+      const text = fs.readFileSync(file, 'utf8');
+      const port = parseInt(text.split(/\r?\n/)[0].trim(), 10);
+      if (Number.isInteger(port) && port > 0 && port <= 65535) return port;
+    } catch {}
+  }
+  return null;
+}
+
 function isEligibleTarget(target) {
   if (!target || target.type !== 'page' || !target.webSocketDebuggerUrl) return false;
   const url = String(target.url || '').trim();
@@ -326,6 +354,7 @@ module.exports = {
   isEligibleTarget,
   redactSensitiveUrl,
   isSwarmSidecarUrl,
+  readPort,
   listPages,
   listSwarmTargets,
   getBrowserWsUrl,

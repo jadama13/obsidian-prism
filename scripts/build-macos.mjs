@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Build standalone Universal macOS .app & .dmg installer for Prism Pet & Motion.
-// Native Cocoa GUI with direct Install / Reinstall & Uninstall controls; no custom icon or launcher generation.
+// Native Cocoa GUI with direct Install / Reinstall & Uninstall controls; bundles static purple Gemini pixel cat AppIcon.icns (no extra launcher generation).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,6 +21,7 @@ export const APP_BUNDLE_NAME = `${APP_DISPLAY_NAME}.app`;
 export const DMG_DEFAULT_NAME = 'Prism-Pet-Motion-macOS-universal.dmg';
 export const BUNDLE_IDENTIFIER = 'io.github.jadama13.prism-pet-motion';
 export const PLUGIN_ID = 'agy-powertools-mods-prism-motion';
+export const ICON_ASSET_REL = 'assets/AppIcon.icns';
 
 export const SWIFT_SOURCES = Object.freeze([
   'installer/macos/Common/MiniJson.swift',
@@ -54,6 +55,8 @@ export function generateInfoPlist(version = cdp.PLUGIN_VERSION) {
   <string>${safeName}</string>
   <key>CFBundleExecutable</key>
   <string>${safeName}</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>${escapeXml(BUNDLE_IDENTIFIER)}</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -157,17 +160,29 @@ function compileUniversalSwift({ swiftc, lipo, sdkPath, sources, frameworks = []
   const slices = [];
   for (const arch of arches) {
     const sliceOut = path.join(stageDir, `${name}-${arch}`);
-    const args = [
-      '-swift-version', '5',
-      '-O',
-      '-sdk', sdkPath,
-      '-target', `${arch}-apple-macos11.0`,
-    ];
-    for (const fw of frameworks) {
-      args.push('-framework', fw);
+    const buildArgs = (minMacos) => {
+      const args = [
+        '-swift-version', '5',
+        '-O',
+        '-sdk', sdkPath,
+        '-target', `${arch}-apple-macos${minMacos}`,
+      ];
+      for (const fw of frameworks) {
+        args.push('-framework', fw);
+      }
+      args.push(...sources, '-o', sliceOut);
+      return args;
+    };
+    try {
+      execFileSync(swiftc, buildArgs('11.0'), { stdio: 'inherit' });
+    } catch (err) {
+      if (arch === 'x86_64') {
+        console.warn('[build:macos] x86_64-apple-macos11.0 link failed (toolchain missing x86_64 Swift 5.6 compat libs); retrying with x86_64-apple-macos13.0');
+        execFileSync(swiftc, buildArgs('13.0'), { stdio: 'inherit' });
+      } else {
+        throw err;
+      }
     }
-    args.push(...sources, '-o', sliceOut);
-    execFileSync(swiftc, args, { stdio: 'inherit' });
     slices.push(sliceOut);
   }
   execFileSync(lipo, ['-create', ...slices, '-output', outputPath], { stdio: 'inherit' });
@@ -246,6 +261,12 @@ export function buildMacosApp({
     const destBin = path.join(macosDir, APP_DISPLAY_NAME);
     fs.copyFileSync(setupBin, destBin);
     fs.chmodSync(destBin, 0o755);
+
+    const iconSrc = path.join(rootDir, ...ICON_ASSET_REL.split('/'));
+    if (!fs.existsSync(iconSrc)) {
+      throw new Error(`Missing macOS app icon asset: ${ICON_ASSET_REL}`);
+    }
+    fs.copyFileSync(iconSrc, path.join(resourcesDir, 'AppIcon.icns'));
 
     const payloadInfo = stageAppPayload({ rootDir, payloadDir, version });
 

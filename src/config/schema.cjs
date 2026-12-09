@@ -46,6 +46,19 @@ function normalizeMascotConfigValue(raw) {
   return 'r:' + parts.join(',') + (minis ? '+m' : '');
 }
 
+function normalizeAmbientIntensityValue(raw) {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0 || raw > 100) return null;
+    return String(Math.round(raw));
+  }
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!/^\d{1,3}(?:\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0 || n > 100) return null;
+  return String(Math.round(n));
+}
+
 // 精简声明式配置 Schema（仅包含桌宠、对话动效、思考滑条、右键菜单与性能参数）
 const CONFIG_SCHEMA = Object.freeze({
   language: Object.freeze({ type: 'enum', values: CANONICAL_LANG_VALUES, default: 'auto', aliasPair: 'lang', aliasKind: 'string' }),
@@ -56,7 +69,7 @@ const CONFIG_SCHEMA = Object.freeze({
   ignoreReducedMotion: Object.freeze({ type: 'boolean', default: false, stringBoolMode: 'strictOn' }),
   targetFps: Object.freeze({ type: 'enum', values: Object.freeze(['60', '120', '180', 'native']), default: '180' }),
   accentTone: Object.freeze({ type: 'enum', values: Object.freeze(['follow', 'cobalt', 'iris', 'amber', 'mono']), default: 'follow' }),
-  ambientIntensity: Object.freeze({ type: 'enum', values: Object.freeze(['0', '35', '70', '100']), default: '100' }),
+  ambientIntensity: Object.freeze({ type: 'string', default: '100', customValidate: normalizeAmbientIntensityValue }),
   darkAura: Object.freeze({ type: 'enum', values: Object.freeze(['subtle', 'balanced', 'vivid']), default: 'subtle' }),
   darkAuraStyle: Object.freeze({ type: 'enum', values: Object.freeze(['prism', 'neon']), default: 'prism' }),
   homeRipple: Object.freeze({ type: 'boolean', default: true, aliasPair: 'ripple', aliasKind: 'boolOnOff' }),
@@ -230,6 +243,11 @@ function reconcileConfigAliases(raw) {
     if (normMascot !== null) out.mascot = normMascot;
   }
 
+  if (has('ambientIntensity')) {
+    const normAmb = normalizeAmbientIntensityValue(out.ambientIntensity);
+    if (normAmb !== null) out.ambientIntensity = normAmb;
+  }
+
   if (rawPerfAuto) _autoPerfModeConfigs.add(out);
   return out;
 }
@@ -252,6 +270,7 @@ module.exports = {
   DEFAULT_CONFIG,
   VALIDATORS,
   normalizeMascotConfigValue,
+  normalizeAmbientIntensityValue,
   validateConfigEntry,
   isPerformanceModeExplicit,
   wasPerformanceModeAuto,

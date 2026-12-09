@@ -486,12 +486,15 @@ test('4. Full 4-channel compilation + VM syntax/teardown smoke test', () => {
   }
 });
 
-test('5. macOS native .app Info.plist (0 icon/launcher gen), Swift GUI sources, payload staging & sandbox install/reinstall/status/uninstall E2E with agy-powertools present', () => {
-  // Verify Info.plist metadata & absence of CFBundleIconFile
+test('5. macOS native .app Info.plist (static AppIcon.icns, 0 launcher gen), Swift GUI sources, payload staging & sandbox install/reinstall/status/uninstall E2E with agy-powertools present', () => {
+  // Verify Info.plist metadata & bundled static AppIcon.icns
   const plist = generateInfoPlist('1.0.0');
   assert.ok(plist.includes('<string>Prism Pet &amp; Motion</string>'), 'Info.plist must XML-escape display name');
   assert.ok(plist.includes('<string>io.github.jadama13.prism-pet-motion</string>'), 'Info.plist must set bundle identifier');
-  assert.equal(plist.includes('CFBundleIconFile'), false, 'Info.plist must not declare a generated AppIcon');
+  assert.ok(plist.includes('<key>CFBundleIconFile</key>') && plist.includes('<string>AppIcon</string>'), 'Info.plist must declare bundled AppIcon');
+  const icnsPath = path.join(ROOT, 'assets', 'AppIcon.icns');
+  assert.equal(fs.existsSync(icnsPath), true, 'assets/AppIcon.icns must exist');
+  assert.equal(fs.readFileSync(icnsPath).subarray(0, 4).toString('ascii'), 'icns', 'assets/AppIcon.icns must have valid ICNS magic header');
 
   // Verify all Swift installer sources exist and expose direct Install/Uninstall without launcher creation
   for (const rel of SWIFT_SOURCES) {
@@ -727,4 +730,129 @@ test('6. Real sidecars/daemon/main.mjs stays alive, connects via CdpSession.conn
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('7. Regression: mini-settings preserves DOM across no-op sync(), mascot remounts after route swap, conv-aura light-mode cutoff & ambient=0 CSS, and zero caustic sweep', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'style.css'), 'utf8');
+
+  // 7a) Mini-settings CSS no-drag + no-op sync() must not destroy open popover buttons mid-click
+  assert.ok(/\.ag-pm-pop\s*\{[^}]*-webkit-app-region:\s*no-drag/i.test(css), '.ag-pm-pop must set -webkit-app-region: no-drag');
+  const env = makeMiniDom();
+  let cfg = { ...cdp.DEFAULT_CONFIG, language: 'zh-CN' };
+  const patches = [];
+  const ctl = miniSettingsMod.createMiniSettingsController({
+    doc: env.doc,
+    win: env.win,
+    version: '1.0.0',
+    getConfig: () => ({ ...cfg }),
+    getLang: () => cfg.language,
+    onPatch: (p) => { patches.push(p); cfg = { ...cfg, ...p }; },
+  });
+  ctl.sync();
+  ctl.open();
+  const pop = env.body.querySelector('.ag-pm-pop');
+  const chipBefore = pop.querySelector('[data-pm-mascot="quad"]');
+  assert.ok(chipBefore);
+  ctl.sync();
+  assert.equal(pop.querySelector('[data-pm-mascot="quad"]'), chipBefore, 'Unchanged sync() must keep popover button DOM nodes intact so click events are never dropped');
+  chipBefore.click();
+  assert.equal(cfg.mascot, 'quad');
+  ctl.destroy();
+
+  // 7b) Composer mascot anchor must enforce overflow:visible !important, and ui-runtime must remount msRig when old composer card unmounts (Home -> Conversation swap)
+  assert.ok(/\[data-ag-cs-crab-anchor="composer"\]\s*\{[^}]*overflow\s*:\s*visible\s*!important/i.test(css), 'composer mascot anchor must set overflow: visible !important');
+  const rtEnv = makeMiniDom();
+  const homeCard = rtEnv.mkEl('div', { className: 'surface-composer-card', rect: { left: 40, top: 520, width: 600, height: 96, right: 640, bottom: 616 } });
+  rtEnv.body.appendChild(homeCard);
+  let mountCount = 0;
+  let disposeCount = 0;
+  rtEnv.win.__agDualMascotRig = {
+    mountDualMascotStage(hostEl) {
+      mountCount += 1;
+      const actor = rtEnv.mkEl('div', { className: 'ag-v2-mascot-actor' });
+      hostEl.appendChild(actor);
+      return { setState() {}, syncPowerState() {}, notify() {}, dispose() { disposeCount += 1; } };
+    },
+  };
+  vm.runInNewContext(
+    `(${uiRuntimeFactory.toString()})(${JSON.stringify({ ...cdp.DEFAULT_CONFIG, mascot: 'crab', language: 'zh-CN' })});`,
+    rtEnv.win
+  );
+  assert.equal(mountCount, 1);
+  // Switch language back to 'auto' must stick (not revert to stale lang='zh-CN')
+  rtEnv.win.__agPrism.patchConfig({ language: 'auto' });
+  assert.equal(rtEnv.win.__agPrism.getState().cfg.language, 'auto', 'Switching language back to auto must take effect');
+
+  // Simulate React route swap: old homeCard unmounts and new convCard mounts simultaneously
+  homeCard.remove();
+  const convCard = rtEnv.mkEl('div', { className: 'surface-composer-card', rect: { left: 40, top: 620, width: 600, height: 96, right: 640, bottom: 716 } });
+  rtEnv.body.appendChild(convCard);
+  rtEnv.win.__agPrism.sync();
+  assert.equal(disposeCount, 1, 'Stale mascot rig from unmounted card must be disposed');
+  assert.equal(mountCount, 2, 'Mascot rig must remount cleanly onto the new conversation composer card');
+  assert.ok(convCard.querySelector('.ag-v2-mascot-actor'), 'New conversation composer card must contain live mascot actor');
+  rtEnv.win.__agPrism.destroy();
+
+  // 7c) Conv-aura seat positioning, light-mode bottom fade curtain suppression, and ambient="0" hide rule
+  assert.ok(css.includes('[data-ag-cs-conv-seat="1"]'), 'style.css must position [data-ag-cs-conv-seat="1"]');
+  assert.ok(css.includes('div.pointer-events-none.bottom-0'), 'style.css must suppress host bottom fade mask over conv-aura');
+  assert.ok(css.includes('[data-ag-cs-ambient="0"]'), 'style.css must hide aura containers when data-ag-cs-ambient="0"');
+
+  // 7d) Changed-files card caustic rainbow sweep removed
+  assert.equal(css.includes('data-ag-cs-caustic'), false, 'style.css must have zero [data-ag-cs-caustic] rainbow sweep rules');
+  assert.equal(css.includes('@keyframes ag-c-sw'), false, 'style.css must remove @keyframes ag-c-sw');
+
+  // 7e) Continuous 0-100 ambientIntensity slider validation, preview/commit, dark-only gating, uninstall API & context-menu capture phase
+  assert.equal(typeof cdp.readPort, 'function', 'cdp.readPort must be exported for remove.js/inject.js');
+  assert.equal(cdp.validateConfigEntry('ambientIntensity', '0'), true);
+  assert.equal(cdp.validateConfigEntry('ambientIntensity', '42'), true);
+  assert.equal(cdp.validateConfigEntry('ambientIntensity', '100'), true);
+  assert.equal(cdp.validateConfigEntry('ambientIntensity', '101'), false);
+  assert.equal(cdp.validateConfigEntry('ambientIntensity', '-5'), false);
+  assert.equal(cdp.validateConfigEntry('ambientIntensity', 'abc'), false);
+  const removeSrc = fs.readFileSync(path.join(ROOT, 'remove.js'), 'utf8');
+  assert.equal(removeSrc.includes('CdpSession.connect('), true, 'remove.js must use CdpSession.connect');
+  assert.equal(removeSrc.includes('new CdpSession('), false, 'remove.js must not call deprecated new CdpSession(url)');
+  const swiftCoreSrc = fs.readFileSync(path.join(ROOT, 'installer/macos/Setup/InstallerCore.swift'), 'utf8');
+  assert.ok(
+    swiftCoreSrc.indexOf('unloadAndRemoveLaunchAgent(removePlist: true)') < swiftCoreSrc.indexOf('appendingPathComponent("remove.js")'),
+    'macOS uninstaller must unload LaunchAgent and stop daemon BEFORE running remove.js'
+  );
+
+  // Mini-settings light mode hides dark-only aura rows and exposes 0-100 range slider
+  const lightEnv = makeMiniDom();
+  let lCfg = { ...cdp.DEFAULT_CONFIG, ambientIntensity: '63', accentTone: 'follow' };
+  const lPreviews = [];
+  const lPatches = [];
+  const lightCtl = miniSettingsMod.createMiniSettingsController({
+    doc: lightEnv.doc,
+    win: lightEnv.win,
+    version: '1.0.0',
+    getConfig: () => ({ ...lCfg }),
+    getLang: () => 'zh-CN',
+    isDark: () => false,
+    onPreview: (p) => { lPreviews.push(p); lCfg = { ...lCfg, ...p }; },
+    onPatch: (p) => { lPatches.push(p); lCfg = { ...lCfg, ...p }; },
+  });
+  lightCtl.sync();
+  lightCtl.open();
+  const lPop = lightEnv.body.querySelector('.ag-pm-pop');
+  const slider = lPop.querySelector('[data-testid="ag-pm-ambient-slider"]');
+  assert.ok(slider && slider.min === '0' && slider.max === '100' && slider.value === '63', 'Bottom aura must render 0-100 range slider');
+  assert.equal(lPop.textContent.includes('极光风格'), false, 'Light mode must hide dark-only darkAuraStyle row');
+  assert.equal(lPop.textContent.includes('暗色极光'), false, 'Light mode must hide dark-only darkAura row');
+  lightCtl.destroy();
+
+  // Context menu must listen in capture phase so host React bubble preventDefault() cannot swallow it
+  const ctxSrc = fs.readFileSync(path.join(ROOT, 'context-menu-btw.js'), 'utf8');
+  assert.ok(ctxSrc.includes("('contextmenu', onCtx, true)"), 'context-menu-btw must attach contextmenu listener in capture phase');
+
+  // Auto language must prefer navigator.language (zh-CN) over hardcoded host <html lang="en">
+  const langEnv = makeMiniDom();
+  langEnv.html.lang = 'en';
+  langEnv.html.setAttribute('data-ag-cs-lang', 'auto');
+  langEnv.win.navigator = { language: 'zh-CN' };
+  const langCtx = ctxMenuMod.createContextMenuController({ doc: langEnv.doc, win: langEnv.win, lang: 'auto' });
+  assert.equal(langCtx.getState().lang, 'zh-CN', 'auto language must resolve zh-CN from navigator.language even when <html lang="en">');
+  langCtx.destroy();
 });

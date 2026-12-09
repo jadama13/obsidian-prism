@@ -71,8 +71,8 @@ ${Object.values(channelTeardowns.CHANNEL_TEARDOWN_MAP).map((expr) => `  try { ${
     _unwrapParents.forEach((p) => { try { p.normalize?.(); } catch {} });
   } catch {}
   try {
-    document.querySelectorAll?.('[data-ag-cs-sonar], [data-ag-cs-liftoff-bubble], [data-ag-cs-caustic], [data-ag-cs-fiber-camp], [data-ag-cs-thought-streaming], [data-ag-row-stagger]').forEach((el) => {
-      ['data-ag-cs-sonar', 'data-ag-cs-liftoff-bubble', 'data-ag-cs-caustic', 'data-ag-cs-fiber-camp', 'data-ag-cs-thought-streaming', 'data-ag-row-stagger'].forEach((a) => el.removeAttribute?.(a));
+    document.querySelectorAll?.('[data-ag-cs-sonar], [data-ag-cs-liftoff-bubble], [data-ag-cs-caustic], [data-ag-cs-fiber-camp], [data-ag-cs-thought-streaming], [data-ag-row-stagger], [data-ag-cs-conv-seat]').forEach((el) => {
+      ['data-ag-cs-sonar', 'data-ag-cs-liftoff-bubble', 'data-ag-cs-caustic', 'data-ag-cs-fiber-camp', 'data-ag-cs-thought-streaming', 'data-ag-row-stagger', 'data-ag-cs-conv-seat'].forEach((a) => el.removeAttribute?.(a));
     });
   } catch {}
   try {

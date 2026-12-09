@@ -465,7 +465,13 @@ enum InstallerCore {
         let ag = RuntimeLocator.detectAntigravityDesktop()
         res.antigravityApp = ag.appPath
 
-        report(20, InstallerI18n.tr("正在从当前 Antigravity 窗口清理已注入界面...", "Cleaning up injected UI from running Antigravity windows..."))
+        report(20, InstallerI18n.tr("正在卸载 LaunchAgent 与停止后台守护...", "Removing LaunchAgent and stopping background daemon..."))
+        if !opts.noAutostart {
+            res.launchAgentRemoved = unloadAndRemoveLaunchAgent(removePlist: true)
+        }
+        res.daemonStopped = stopDaemonInDir(pluginDir) { msg in report(35, msg) }
+
+        report(55, InstallerI18n.tr("正在从当前 Antigravity 窗口清理已注入界面...", "Cleaning up injected UI from running Antigravity windows..."))
         let removeJs = (pluginDir as NSString).appendingPathComponent("remove.js")
         if !opts.noNativeDaemon,
            FileManager.default.fileExists(atPath: removeJs),
@@ -474,12 +480,6 @@ enum InstallerCore {
             if rt.runAsNode { env["ELECTRON_RUN_AS_NODE"] = "1" } else { env.removeValue(forKey: "ELECTRON_RUN_AS_NODE") }
             _ = RuntimeLocator.runProcessSync(executable: rt.executable, arguments: [removeJs], cwd: pluginDir, environment: env)
         }
-
-        report(45, InstallerI18n.tr("正在卸载 LaunchAgent 与停止后台守护...", "Removing LaunchAgent and stopping background daemon..."))
-        if !opts.noAutostart {
-            res.launchAgentRemoved = unloadAndRemoveLaunchAgent(removePlist: true)
-        }
-        res.daemonStopped = stopDaemonInDir(pluginDir) { msg in report(55, msg) }
 
         report(75, InstallerI18n.tr("正在清理伴生插件注册信息...", "Unregistering companion plugin entry..."))
         try? updateHostPluginRegistration(hostConfigDir: hostConfigDir, enabled: false)

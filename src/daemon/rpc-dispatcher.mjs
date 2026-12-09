@@ -59,7 +59,8 @@ export class RpcDispatcher {
     const { SETTING_BINDING, LEGACY_SETTING_BINDING } = cdp;
     if (params.name !== SETTING_BINDING && params.name !== LEGACY_SETTING_BINDING) return false;
     if (!isTrustedMainFrameBindingCall(entry, params.executionContextId)) {
-      this._log(`[rpc] Blocked untrusted subframe binding call: ${params.name}`);
+      const meta = entry?.contextFrames instanceof Map ? entry.contextFrames.get(params.executionContextId) : null;
+      this._log(`[rpc] Blocked untrusted binding call: ${params.name} (ctx=${params.executionContextId}, main=${entry?.mainFrameId || ''}, frame=${meta?.frameId || ''})`);
       return false;
     }
     if (typeof params.payload !== 'string' || params.payload.length > 8192) return false;

@@ -121,8 +121,21 @@ function installMacLaunchAgent({ targetDir, homeDir = os.homedir(), skipLoad = f
   fs.mkdirSync(path.dirname(plistPath), { recursive: true });
   cdp.writeFileAtomicNoSymlinkSync(plistPath, plist, { mkdir: true, mode: 0o644, checkExistingRegular: false });
   if (!skipLoad && !isAutomatedTestRuntime()) {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+    if (uid !== null) {
+      try { execFileSync('launchctl', ['bootout', `gui/${uid}`, plistPath], { stdio: 'ignore' }); } catch {}
+    }
     try { execFileSync('launchctl', ['unload', plistPath], { stdio: 'ignore' }); } catch {}
-    try { execFileSync('launchctl', ['load', '-w', plistPath], { stdio: 'ignore' }); } catch {}
+    let bootstrapped = false;
+    if (uid !== null) {
+      try {
+        execFileSync('launchctl', ['bootstrap', `gui/${uid}`, plistPath], { stdio: 'ignore' });
+        bootstrapped = true;
+      } catch {}
+    }
+    if (!bootstrapped) {
+      try { execFileSync('launchctl', ['load', '-w', plistPath], { stdio: 'ignore' }); } catch {}
+    }
   }
   return { supported: true, installed: true, plistPath };
 }
@@ -132,6 +145,10 @@ function removeMacLaunchAgent({ homeDir = os.homedir(), skipLoad = false } = {})
   const plistPath = getLaunchAgentPath(homeDir);
   if (!fs.existsSync(plistPath)) return { supported: true, removed: false };
   if (!skipLoad && !isAutomatedTestRuntime()) {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+    if (uid !== null) {
+      try { execFileSync('launchctl', ['bootout', `gui/${uid}`, plistPath], { stdio: 'ignore' }); } catch {}
+    }
     try { execFileSync('launchctl', ['unload', plistPath], { stdio: 'ignore' }); } catch {}
   }
   try { fs.unlinkSync(plistPath); } catch {}
@@ -238,11 +255,16 @@ function installPlugin(opts = {}) {
 
   let daemonSpawned = false;
   if (startDaemon) {
-    const daemonScript = path.join(targetDir, 'sidecars', 'daemon', 'main.mjs');
-    const spawnRes = spawnBreakawayNodeProcess(process.execPath, [daemonScript, '--root', targetDir], {
-      cwd: targetDir,
-    });
-    daemonSpawned = Boolean(spawnRes && spawnRes.ok !== false);
+    const existingPid = cdp.readPidFromLockFile(path.join(targetDir, '.daemon.pid'));
+    if (existingPid && isPidAlive(existingPid)) {
+      daemonSpawned = true;
+    } else {
+      const daemonScript = path.join(targetDir, 'sidecars', 'daemon', 'main.mjs');
+      const spawnRes = spawnBreakawayNodeProcess(process.execPath, [daemonScript, '--root', targetDir], {
+        cwd: targetDir,
+      });
+      daemonSpawned = Boolean(spawnRes && spawnRes.ok !== false);
+    }
   }
 
   return {
@@ -290,8 +312,26 @@ function uninstallPlugin(opts = {}) {
   const targetDir = path.resolve(opts.targetDir || getDefaultPluginTargetDir(homeDir));
   const hostConfigDir = resolveHostConfigDir(targetDir, opts.hostConfigDir);
 
-  const daemonStopped = stopInstalledDaemon(targetDir);
   const launchAgent = removeMacLaunchAgent({ homeDir, skipLoad: Boolean(opts.skipLaunchctl) });
+  const daemonStopped = stopInstalledDaemon(targetDir);
+
+  let windowsCleaned = false;
+  if (opts.cleanOpenWindows !== false && !isAutomatedTestRuntime()) {
+    const removeJs = fs.existsSync(path.join(targetDir, 'remove.js'))
+      ? path.join(targetDir, 'remove.js')
+      : path.join(ROOT_DIR, 'remove.js');
+    if (fs.existsSync(removeJs)) {
+      try {
+        execFileSync(process.execPath, [removeJs], {
+          cwd: fs.existsSync(targetDir) ? targetDir : ROOT_DIR,
+          timeout: 6000,
+          stdio: 'ignore',
+        });
+        windowsCleaned = true;
+      } catch {}
+    }
+  }
+
   try { updateHostPluginRegistration(hostConfigDir, false); } catch {}
 
   let removedDir = false;
@@ -308,6 +348,7 @@ function uninstallPlugin(opts = {}) {
     targetDir,
     daemonStopped,
     launchAgent,
+    windowsCleaned,
     removedDir,
   };
 }

@@ -80,12 +80,19 @@
     return pick(v, ['off', 'subtle', 'medium', 'full'], 'subtle');
   }
 
+  function normAmbient(v) {
+    if (v === undefined || v === null || v === '') return '100';
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '100';
+    return String(Math.round(Math.max(0, Math.min(100, n))));
+  }
+
   function normCfg(raw) {
     const s = isObj(raw) ? raw : {};
     const hrRaw = s.homeRipple !== undefined ? s.homeRipple : s.ripple;
     const homeRipple = hrRaw !== false && hrRaw !== 'off';
     const homeGlow = s.homeGlow !== undefined ? (s.homeGlow !== false && s.homeGlow !== 'off') : homeRipple;
-    const langRaw = String((s.language && s.language !== 'auto' ? s.language : s.lang) || 'auto').trim().toLowerCase();
+    const langRaw = String((s.language !== undefined && s.language !== '' ? s.language : s.lang) || 'auto').trim().toLowerCase();
     const language = langRaw.startsWith('zh') ? 'zh-CN' : langRaw.startsWith('en') ? 'en' : 'auto';
     const perfRaw = s.performanceMode === 'eco' ? 'performance' : s.performanceMode === 'auto' ? 'balanced' : s.performanceMode;
     const effRaw = s.effortSliderModule !== undefined ? s.effortSliderModule : s.effortSlider;
@@ -99,7 +106,7 @@
       ignoreReducedMotion: s.ignoreReducedMotion === true || s.ignoreReducedMotion === 'on',
       targetFps: pick(String(s.targetFps || '180'), ['60', '120', '180', 'native'], '180'),
       accentTone: pick(s.accentTone, ['follow', 'cobalt', 'iris', 'amber', 'mono'], 'follow'),
-      ambientIntensity: pick(String(s.ambientIntensity ?? '100'), ['0', '35', '70', '100'], '100'),
+      ambientIntensity: normAmbient(s.ambientIntensity),
       darkAura: pick(s.darkAura, ['subtle', 'balanced', 'vivid'], 'subtle'),
       darkAuraStyle: pick(s.darkAuraStyle, ['prism', 'neon'], 'prism'),
       homeRipple,
@@ -126,14 +133,14 @@
       const stored = LS ? JSON.parse(LS.getItem(STORAGE_KEY) || 'null') : null;
       const merged = isObj(stored) ? { ...stored } : {};
       if (fromFile) {
-        const next = { ...merged, ...cleanBase, ...(cleanOv || {}) };
+        const next = normCfg({ ...merged, ...cleanBase, ...(cleanOv || {}) });
         LS?.setItem(FILE_CFG_KEY, JSON.stringify(cleanBase));
         LS?.setItem(STORAGE_KEY, JSON.stringify(next));
-        return normCfg(next);
+        return next;
       }
-      const next = { ...cleanBase, ...merged, ...(cleanOv || {}) };
+      const next = normCfg({ ...cleanBase, ...merged, ...(cleanOv || {}) });
       if (cleanOv && Object.keys(cleanOv).length) LS?.setItem(STORAGE_KEY, JSON.stringify(next));
-      return normCfg(next);
+      return next;
     } catch {
       return normCfg({ ...cleanBase, ...(cleanOv || {}) });
     }
@@ -320,7 +327,7 @@
   // Send config patch back to daemon via __agPrismSetting CDP binding
   function persistPatchToHost(patchObj) {
     const bindingName = baseCfg?.binding || '__agPrismSetting';
-    const fn = W[bindingName] || W.__agPrismSetting;
+    const fn = W[bindingName] || GT[bindingName] || W.__agPrismSetting || GT.__agPrismSetting;
     if (!isFn(fn)) return;
     const entries = Object.entries(patchObj);
     if (entries.length === 1) {
@@ -330,8 +337,18 @@
     }
   }
 
+  function applyLocalPreview(patchObj) {
+    if (destroyed || !isObj(patchObj)) return;
+    baseCfg = { ...baseCfg, ...patchObj };
+    cfg = loadSettings(baseCfg, patchObj, false);
+    syncAll();
+  }
+
   function applyLocalPatch(patchObj) {
     if (destroyed || !isObj(patchObj)) return;
+    baseCfg = { ...baseCfg, ...patchObj };
+    if (Object.prototype.hasOwnProperty.call(patchObj, 'language')) baseCfg.lang = patchObj.language;
+    if (Object.prototype.hasOwnProperty.call(patchObj, 'homeRipple')) baseCfg.ripple = patchObj.homeRipple ? 'on' : 'off';
     cfg = loadSettings(baseCfg, patchObj, false);
     persistPatchToHost(patchObj);
     syncAll();
@@ -343,6 +360,8 @@
     version: VERSION,
     getConfig: () => ({ ...cfg }),
     getLang: () => cfg.language,
+    isDark: isDarkTheme,
+    onPreview: applyLocalPreview,
     onPatch: applyLocalPatch,
   }, {});
 
@@ -458,6 +477,10 @@
     let reattached = false;
 
     if (!msRoot || msRoot.isConnected === false) {
+      if (msRig) {
+        safe(() => (msRig.dispose || msRig.destroy)?.call(msRig));
+        msRig = null;
+      }
       msRoot = D.createElement('div');
       msRoot.className = 'ag-cs-crab ag-cs-dual-stage';
       sa(msRoot, 'data-ag-owned', '1');
@@ -511,7 +534,7 @@
     }
 
     const rigHash = rigMod?.__prismCodeHash || '';
-    if (msRig && (msRig.__r !== rigMod || (rigHash && msRig.__h !== rigHash))) {
+    if (msRig && (msRig.__r !== rigMod || (rigHash && msRig.__h !== rigHash) || (msRoot && msRoot.childElementCount === 0))) {
       safe(() => (msRig.dispose || msRig.destroy)?.call(msRig));
       msRig = null;
       msRoot.textContent = '';
@@ -623,12 +646,29 @@
 
   let syncRaf = 0;
   let syncTimer = 0;
+  let lastVisualSig = '';
+  let convSeatEl = null;
+  function syncConvSeat() {
+    const inst = safe(() => convAuraCtl.getInstance?.());
+    const nextSeat = inst && !inst.parked && inst.seatParent && inst.seatParent.isConnected !== false ? inst.seatParent : null;
+    if (convSeatEl && convSeatEl !== nextSeat) ra(convSeatEl, 'data-ag-cs-conv-seat');
+    convSeatEl = nextSeat;
+    if (convSeatEl) setAttrIfChanged(convSeatEl, 'data-ag-cs-conv-seat', '1');
+  }
   function syncAll() {
     if (destroyed) return;
     syncRootAttrs();
     const modelInfo = detectModelInfo(D);
+    const visualSig = `${isDarkTheme() ? 1 : 0}|${cfg.ambientIntensity}|${cfg.darkAura}|${cfg.darkAuraStyle}|${cfg.accentTone}|${cfg.performanceMode}|${cfg.homeGlow ? 1 : 0}|${cfg.homeRipple ? 1 : 0}|${cfg.convRipple}`;
+    const visualChanged = Boolean(lastVisualSig && visualSig !== lastVisualSig);
+    lastVisualSig = visualSig;
     safe(() => rippleCtl.sync?.());
     safe(() => convAuraCtl.sync?.());
+    syncConvSeat();
+    if (visualChanged) {
+      safe(() => rippleCtl.refreshTheme?.());
+      safe(() => convAuraCtl.refreshTheme?.());
+    }
     safe(() => scCtl.syncDualStreamEngine?.());
     safe(() => scCtl.syncThinkingSparks?.(modelInfo));
     safe(() => scCtl.syncWorkedForAutoUnfold?.());
@@ -693,6 +733,7 @@
   const onPointerDown = (e) => {
     if (destroyed || !e) return;
     const t = e.target;
+    if (t?.closest?.('.ag-pm-root')) return;
     maybeTransferMascotFocus(t);
     if (t?.closest?.('[data-testid="input-send-button"], [data-testid="send-button"]')) {
       notifyMascot('send', {});
@@ -755,6 +796,7 @@
     safe(() => scCtl.clearTransientTimers?.());
     safe(() => scCtl.clearHighlightFade?.());
     safe(() => convAuraCtl.destroy?.());
+    if (convSeatEl) { ra(convSeatEl, 'data-ag-cs-conv-seat'); convSeatEl = null; }
     safe(() => rippleCtl.destroy?.());
     safe(() => miniSettingsCtl.destroy?.());
     safe(() => rmGuard?.dispose?.(D));

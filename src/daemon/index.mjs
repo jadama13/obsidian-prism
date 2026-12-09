@@ -254,6 +254,12 @@ export class PrismDaemon {
     const refreshExpr = this._cdp.buildConfigRefreshExpression(cfg);
     for (const entry of this._sessions.values()) {
       if (entry.session.closed || entry.fsmState === ENTRY_FSM_STATES.IGNORED) continue;
+      if (entry.ch1ScriptId) {
+        await entry.session.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: entry.ch1ScriptId }).catch(() => {});
+        entry.ch1ScriptId = null;
+      }
+      const added = await entry.session.send('Page.addScriptToEvaluateOnNewDocument', { source: this._injectExpr }).catch(() => null);
+      if (added?.identifier) entry.ch1ScriptId = added.identifier;
       await entry.session.evaluate(refreshExpr).catch(() => {});
       await this._syncChannelsOnEntry(entry, cfg);
     }

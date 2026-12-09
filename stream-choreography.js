@@ -881,7 +881,7 @@ states.push([r, run]);
       sbIndex = selIdx; sbCid = curCid; sbRect = cs; sbRunning = targetRun;
     };
 
-    const applyCaustic = (el) => { if (el && isMotionUltra()) { sa(el, 'data-ag-cs-caustic', '1'); clrA(el, 'data-ag-cs-caustic', 920); } };
+    const applyCaustic = () => {};
 
     const getBus = () => G.__agDomBus || G.__agPrismDomBus || (typeof window !== 'undefined' && (window.__agDomBus || window.__agPrismDomBus)) || null;
     const measureVisibleChangedHeaders = () => {
@@ -909,7 +909,6 @@ states.push([r, run]);
       for (const hdr of list) {
         if (seenHeaders.has(hdr)) continue;
         seenHeaders.add(hdr); sawNew = true;
-        if (isMotionUltra()) applyCaustic(hdr);
       }
       if (sawNew) notifyMascot('files-changed');
     };

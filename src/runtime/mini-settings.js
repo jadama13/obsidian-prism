@@ -189,6 +189,8 @@
     win: winOpt,
     getConfig,
     getLang,
+    isDark: isDarkOpt,
+    onPreview,
     onPatch,
     version = '1.0.0',
   } = {}) {
@@ -201,6 +203,8 @@
     let popEl = null;
     let codexBadgeEl = null;
     let listenersBound = false;
+    let lastRenderSig = '';
+    let draggingRange = false;
 
     const mk = (tag, cls, txt) => {
       const el = doc.createElement(tag);
@@ -240,13 +244,24 @@
       const navLang = String(win?.navigator?.language || doc?.documentElement?.lang || '').toLowerCase();
       return navLang.startsWith('zh');
     };
+    const isDark = () => {
+      if (isFn(isDarkOpt)) return Boolean(safe(() => isDarkOpt()));
+      const attr = doc?.documentElement?.getAttribute?.('data-ag-cs-theme');
+      if (attr === 'light') return false;
+      if (attr === 'dark') return true;
+      return !doc?.body?.classList?.contains?.('theme-light');
+    };
     const T = () => (isZh() ? STRINGS.zh : STRINGS.en);
     const readCfg = () => (isFn(getConfig) ? getConfig() || {} : {});
 
-    const patch = (obj) => {
+    const patch = (obj, { preview = false } = {}) => {
       if (destroyed || !obj || typeof obj !== 'object') return;
+      if (preview && isFn(onPreview)) {
+        safe(() => onPreview(obj));
+        return;
+      }
       safe(() => onPatch?.(obj));
-      if (open) renderPopover();
+      if (open && !draggingRange) renderPopover(false);
     };
 
     const findTitlebarAnchor = () => {
@@ -301,6 +316,8 @@
 
     const close = () => {
       open = false;
+      draggingRange = false;
+      lastRenderSig = '';
       if (btnEl) btnEl.setAttribute('aria-expanded', 'false');
       if (popEl) {
         safe(() => popEl.remove());
@@ -343,13 +360,94 @@
       return row;
     };
 
-    const renderPopover = () => {
+    const mkRangeRow = (label, minVal, maxVal, curVal, unit, onInputVal, onCommitVal) => {
+      const row = mk('div', 'ag-pm-row');
+      row.appendChild(mk('span', 'ag-pm-lbl', label));
+      const wrap = mk('div', 'ag-pm-range-wrap');
+      const numVal = Math.max(minVal, Math.min(maxVal, Math.round(Number(curVal) || 0)));
+      const inp = mk('input', 'ag-pm-range');
+      inp.type = 'range';
+      inp.min = String(minVal);
+      inp.max = String(maxVal);
+      inp.step = '1';
+      inp.value = String(numVal);
+      inp.setAttribute('aria-label', label);
+      inp.setAttribute('data-testid', 'ag-pm-ambient-slider');
+      const valEl = mk('span', 'ag-pm-range-val', `${numVal}${unit}`);
+      const endDrag = () => { draggingRange = false; };
+      inp.addEventListener('pointerdown', (e) => { e?.stopPropagation?.(); draggingRange = true; });
+      inp.addEventListener('pointerup', endDrag);
+      inp.addEventListener('pointercancel', endDrag);
+      inp.addEventListener('blur', endDrag);
+      inp.addEventListener('input', (e) => {
+        e?.stopPropagation?.();
+        const v = Math.max(minVal, Math.min(maxVal, Math.round(Number(inp.value) || 0)));
+        valEl.textContent = `${v}${unit}`;
+        onInputVal(String(v));
+      });
+      inp.addEventListener('change', (e) => {
+        e?.stopPropagation?.();
+        draggingRange = false;
+        const v = Math.max(minVal, Math.min(maxVal, Math.round(Number(inp.value) || 0)));
+        valEl.textContent = `${v}${unit}`;
+        onCommitVal(String(v));
+      });
+      wrap.appendChild(inp);
+      wrap.appendChild(valEl);
+      row.appendChild(wrap);
+      return row;
+    };
+
+    const positionPopover = () => {
+      if (!popEl || !btnEl || !isFn(btnEl.getBoundingClientRect)) return;
+      const r = btnEl.getBoundingClientRect();
+      if (r && r.bottom > 0) {
+        popEl.style.top = Math.round(r.bottom + 6) + 'px';
+        const vw = win?.innerWidth || doc.documentElement?.clientWidth || 1280;
+        const rightGap = Math.max(10, Math.round(vw - r.right));
+        popEl.style.right = rightGap + 'px';
+      }
+    };
+
+    const computeRenderSig = (cfg, zh, dark, bond) => [
+      zh ? 'zh' : 'en',
+      dark ? 'dark' : 'light',
+      cfg.mascot === false ? 'off' : String(cfg.mascot || 'crab'),
+      cfg.motionLevel || 'ultra',
+      String(cfg.ambientIntensity ?? '100'),
+      cfg.darkAura || 'subtle',
+      cfg.darkAuraStyle || 'prism',
+      cfg.accentTone || 'follow',
+      cfg.homeRipple !== false ? '1' : '0',
+      cfg.homeGlow !== false ? '1' : '0',
+      cfg.convRipple || 'off',
+      cfg.effortSliderModule !== 'off' && cfg.effortSliderModule !== false ? '1' : '0',
+      cfg.effortMemory !== 'off' && cfg.effortMemory !== false ? '1' : '0',
+      cfg.contextMenu !== false ? '1' : '0',
+      cfg.performanceMode || 'balanced',
+      cfg.ignoreReducedMotion ? '1' : '0',
+      cfg.language || 'auto',
+      `${bond.lv}:${bond.done}:${bond.total}`,
+      version,
+    ].join('|');
+
+    const renderPopover = (force = false) => {
       if (destroyed || !doc || !doc.body || !open) return;
+      if (draggingRange && popEl && popEl.isConnected !== false && !force) return;
       const cfg = readCfg();
       const s = T();
       const zh = isZh();
+      const dark = isDark();
+      const bond = readBondSummary(win);
+      const sig = computeRenderSig(cfg, zh, dark, bond);
 
-      if (!popEl) {
+      if (popEl && popEl.isConnected !== false && !force && sig === lastRenderSig) {
+        positionPopover();
+        return;
+      }
+
+      const prevScrollTop = popEl ? Number(popEl.scrollTop) || 0 : 0;
+      if (!popEl || popEl.isConnected === false) {
         popEl = applyNoTr(mk('div', 'ag-pm-pop ag-pm-root'));
         popEl.setAttribute('role', 'dialog');
         popEl.setAttribute('aria-label', s.title);
@@ -358,17 +456,10 @@
       } else {
         while (popEl.firstChild) popEl.removeChild(popEl.firstChild);
       }
+      lastRenderSig = sig;
 
       // Position below trigger button if anchored in titlebar
-      if (btnEl && isFn(btnEl.getBoundingClientRect)) {
-        const r = btnEl.getBoundingClientRect();
-        if (r && r.bottom > 0) {
-          popEl.style.top = Math.round(r.bottom + 6) + 'px';
-          const vw = win?.innerWidth || doc.documentElement?.clientWidth || 1280;
-          const rightGap = Math.max(10, Math.round(vw - r.right));
-          popEl.style.right = rightGap + 'px';
-        }
-      }
+      positionPopover();
 
       // Header
       const head = mk('div', 'ag-pm-head');
@@ -419,7 +510,6 @@
       }
       secM.appendChild(speciesRow);
 
-      const bond = readBondSummary(win);
       const codexBtn = mk('button', 'ag-pm-codex-btn');
       codexBtn.type = 'button';
       codexBtn.setAttribute('data-testid', 'ag-pm-open-codex');
@@ -443,15 +533,25 @@
       secA.appendChild(mkSegRow(s.motionLevel, [
         ['ultra', s.mUltra], ['standard', s.mStd], ['subtle', s.mSubtle], ['off', s.mOff],
       ], cfg.motionLevel || 'ultra', (v) => patch({ motionLevel: v })));
-      secA.appendChild(mkSegRow(s.aura, [
-        ['0', '0%'], ['35', '35%'], ['70', '70%'], ['100', '100%'],
-      ], String(cfg.ambientIntensity ?? '100'), (v) => patch({ ambientIntensity: v })));
-      secA.appendChild(mkSegRow(s.darkAura, [
-        ['subtle', s.dSubtle], ['balanced', s.dBal], ['vivid', s.dVivid],
-      ], cfg.darkAura || 'subtle', (v) => patch({ darkAura: v })));
-      secA.appendChild(mkSegRow(s.auraStyle, [
-        ['prism', 'Prism'], ['neon', 'Neon'],
-      ], cfg.darkAuraStyle || 'prism', (v) => patch({ darkAuraStyle: v })));
+      secA.appendChild(mkRangeRow(
+        s.aura,
+        0,
+        100,
+        cfg.ambientIntensity ?? '100',
+        '%',
+        (v) => patch({ ambientIntensity: v }, { preview: true }),
+        (v) => patch({ ambientIntensity: v })
+      ));
+      if (dark) {
+        secA.appendChild(mkSegRow(s.darkAura, [
+          ['subtle', s.dSubtle], ['balanced', s.dBal], ['vivid', s.dVivid],
+        ], cfg.darkAura || 'subtle', (v) => patch({ darkAura: v })));
+        if ((cfg.accentTone || 'follow') === 'follow') {
+          secA.appendChild(mkSegRow(s.auraStyle, [
+            ['prism', 'Prism'], ['neon', 'Neon'],
+          ], cfg.darkAuraStyle || 'prism', (v) => patch({ darkAuraStyle: v })));
+        }
+      }
       secA.appendChild(mkSegRow(s.accentTone, [
         ['follow', s.aFollow], ['cobalt', s.aCobalt], ['iris', s.aIris], ['amber', s.aAmber], ['mono', s.aMono],
       ], cfg.accentTone || 'follow', (v) => patch({ accentTone: v })));
@@ -488,6 +588,7 @@
       foot.appendChild(mk('span', '', s.footHint));
       foot.appendChild(mk('span', '', `v${version}`));
       popEl.appendChild(foot);
+      if (prevScrollTop > 0) popEl.scrollTop = prevScrollTop;
     };
 
     const toggle = (force) => {
@@ -496,7 +597,7 @@
       if (next === open) return;
       open = next;
       if (btnEl) btnEl.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if (open) renderPopover();
+      if (open) renderPopover(true);
       else close();
     };
 
@@ -541,7 +642,7 @@
       if (destroyed) return;
       ensureTrigger();
       bindListeners(true);
-      if (open) renderPopover();
+      if (open) renderPopover(false);
     };
 
     const destroy = () => {
