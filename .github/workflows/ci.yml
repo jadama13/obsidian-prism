@@ -67,7 +67,7 @@ jobs:
           file "$BIN"
           lipo -archs "$BIN" | grep -q "arm64"
           lipo -archs "$BIN" | grep -q "x86_64"
-          test ! -e "$APP/Contents/Resources/AppIcon.icns"
+          test -f "$APP/Contents/Resources/AppIcon.icns"
 
           SANDBOX="$(mktemp -d)"
           trap 'rm -rf "$SANDBOX"' EXIT
